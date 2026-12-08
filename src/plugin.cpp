@@ -33,7 +33,7 @@
 namespace {
 
 constexpr std::string_view kName = "vise-ctx";
-constexpr std::string_view kVersion = "0.1.1";
+constexpr std::string_view kVersion = "0.1.2";
 constexpr std::string_view kAuthor = "Claud711";
 
 // Natives used (GTA VI 1.0.2.1, signatures as VISE documents them).
@@ -129,6 +129,7 @@ struct Runtime {
 
     // Input state from the hooks.
     std::atomic<bool> active{false};
+    std::atomic<HWND> game_wnd{nullptr}; // the game's foreground window while active
     std::array<std::atomic<bool>, 256> down{};
     std::array<std::atomic<bool>, 256> swallowed_down{};
     std::mutex wheel_mutex;
@@ -274,6 +275,18 @@ void VISE_CALL on_tick(void*, double) {
 
 // --- Input thread: hooks, pad ------------------------------------------------------------
 
+// The pointer is over the game's picture (its client area): clicks elsewhere are never taken.
+bool over_game(POINT pt) {
+    const HWND w = g->game_wnd.load();
+    if (!w) return false;
+    RECT r{};
+    if (!GetClientRect(w, &r)) return false;
+    POINT tl{r.left, r.top}, br{r.right, r.bottom};
+    ClientToScreen(w, &tl);
+    ClientToScreen(w, &br);
+    return pt.x >= tl.x && pt.x < br.x && pt.y >= tl.y && pt.y < br.y;
+}
+
 bool game_focused() {
     const HWND fg = GetForegroundWindow();
     DWORD pid = 0;
@@ -339,7 +352,7 @@ LRESULT CALLBACK mouse_hook(int code, WPARAM wparam, LPARAM lparam) {
             const std::uint8_t neg = vertical ? vctx::kWheelDown : vctx::kWheelLeft;
             auto b = current_bindings();
             const bool bound = b && (b->bound[pos] || b->bound[neg]);
-            if (bound && g->active) {
+            if (bound && g->active && over_game(m->pt)) {
                 std::lock_guard lock(g->wheel_mutex);
                 (vertical ? g->wheel : g->tilt).scroll(delta, pos, neg);
                 return 1;
@@ -348,6 +361,9 @@ LRESULT CALLBACK mouse_hook(int code, WPARAM wparam, LPARAM lparam) {
         }
         default: break;
         }
+        // A press outside the game's picture goes to whatever is there; its release then
+        // passes too (note() only swallows a release whose press it swallowed).
+        if (vk && is_down && !over_game(m->pt)) vk = 0;
         if (vk && note(vk, 0, is_down)) return 1;
     }
     return CallNextHookEx(nullptr, code, wparam, lparam);
@@ -384,7 +400,7 @@ void input_thread() {
     vctx::Engine engine;
     bool pad_on = false;
     int sdl_probe = 0, phys_scan = 0, reload_ticks = 0;
-    bool physical = false, via_sdl = false, via_xinput = false;
+    bool physical = false, via_sdl = false, via_xinput = false, clipped = false;
     {
         wchar_t sys[MAX_PATH];
         const UINT n = GetSystemDirectoryW(sys, MAX_PATH);
@@ -451,7 +467,25 @@ void input_thread() {
         const bool menu = g->xinput.suppress_mask() != 0; // VISE menu open
         // Keys are only taken while there is somewhere to send them.
         const bool on = b && b->enabled && game_focused() && !menu && (use_sdl || use_xinput);
+        g->game_wnd = on ? GetForegroundWindow() : nullptr;
         g->active = on;
+        // Stick look: park the pointer in the middle of the game so it can't wander off
+        // or click other windows; raw mouse movement still reaches the stick.
+        const bool want_clip = on && b->mouse_look == vctx::MouseLook::Stick;
+        if (want_clip) {
+            RECT r{};
+            const HWND w = g->game_wnd.load();
+            if (w && GetClientRect(w, &r)) {
+                POINT c{(r.left + r.right) / 2, (r.top + r.bottom) / 2};
+                ClientToScreen(w, &c);
+                RECT box{c.x, c.y, c.x + 1, c.y + 1};
+                ClipCursor(&box);
+                clipped = true;
+            }
+        } else if (clipped) {
+            ClipCursor(nullptr);
+            clipped = false;
+        }
         if (!on) {
             engine.reset();
             { std::lock_guard lock(g->wheel_mutex); g->wheel.clear(); g->tilt.clear(); }
@@ -506,6 +540,7 @@ void input_thread() {
     }
 
     g->active = false;
+    if (clipped) ClipCursor(nullptr);
     if (pad_on) {
         g->xinput.set_virtual_pad(nullptr, false);
         g->sdl.set_virtual_pad(nullptr, false);
