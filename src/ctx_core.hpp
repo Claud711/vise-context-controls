@@ -180,6 +180,10 @@ using Out = std::uint32_t;
 inline Out out_button(std::uint16_t bit) { return bit; }
 inline Out out_axis(std::uint8_t axis) { return 0x10000u + axis; }
 
+// The vehicle camera's auto-centre: auto = held off for 1.5 s after the mouse last moved,
+// off = never (the camera stays where the mouse left it), on = the game's own.
+enum class VehicleCamera : std::uint8_t { Auto, Off, On };
+
 struct Bindings {
     Layer base;
     std::array<Layer, 4> layers{};
@@ -196,6 +200,7 @@ struct Bindings {
     // the runner's own mouse & keyboard (its bindings.ini) does everything else. Keys = all:
     // this plugin plays every bound key itself (runners without their own keyboard mapping).
     bool layers_only = false;
+    VehicleCamera vehicle_camera = VehicleCamera::Auto;
     bool enabled = true;
     std::array<bool, 256> bound{}; // every key any line binds
 
@@ -284,8 +289,15 @@ inline ParseResult parse(std::string_view file) {
             if (ieq(out, "YieldToPad")) { r.ignored.push_back(line); continue; }
             if (ieq(out, "Enabled")) { auto v = flag(input); if (!v) return fail(line); b.enabled = *v; continue; }
             // The larp exe's own settings: accepted so the same file works, not used here.
-            if (ieq(out, "NativeAim") || ieq(out, "AimSensitivity") || ieq(out, "MenuMouse") || ieq(out, "Prompts") ||
-                ieq(out, "VehicleCamera")) {
+            if (ieq(out, "VehicleCamera")) {
+                const std::string t = upper(input);
+                if (t == "AUTO") b.vehicle_camera = VehicleCamera::Auto;
+                else if (t == "OFF" || t == "0" || t == "FALSE") b.vehicle_camera = VehicleCamera::Off;
+                else if (t == "ON" || t == "1" || t == "TRUE") b.vehicle_camera = VehicleCamera::On;
+                else return fail(line);
+                continue;
+            }
+            if (ieq(out, "NativeAim") || ieq(out, "AimSensitivity") || ieq(out, "MenuMouse") || ieq(out, "Prompts")) {
                 r.ignored.push_back(line);
                 continue;
             }

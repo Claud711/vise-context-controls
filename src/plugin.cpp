@@ -23,6 +23,8 @@
 #include <Windows.h>
 
 #include <atomic>
+#include <cmath>
+#include <cstring>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -35,7 +37,7 @@
 namespace {
 
 constexpr std::string_view kName = "vise-ctx";
-constexpr std::string_view kVersion = "0.2.1";
+constexpr std::string_view kVersion = "0.3.0";
 constexpr std::string_view kAuthor = "Claud711";
 constexpr std::string_view kHome = "https://github.com/Claud711/vise-context-controls";
 // Origin marker: lets a copy of this plugin be recognised (search a binary for it).
@@ -68,6 +70,10 @@ const char* kDefaultIni = R"(# vise-ctx - contextual mouse & keyboard controls (
 Keys = layers
 # Mouse movement: game = the runner keeps it (its own mouse aim), stick = the right stick.
 MouseLook = game
+# Vehicle camera (game 1.0.2.1): auto = it swings back behind the vehicle 1.5 s after the mouse
+# stops, as with a pad's right stick; off = it stays where the mouse left it; on = the game's own
+# (pulls back against the mouse all the time).
+VehicleCamera = auto
 # Stick look only (MouseLook = stick): speed, and multiplier while aiming (LT held).
 Sensitivity = 0.135
 AdsSensitivity = 0.6
@@ -142,6 +148,7 @@ struct Runtime {
     // Input state from the hooks.
     std::atomic<bool> active{false};
     std::atomic<int> ctx{0}; // vctx::Context of the last step
+    std::atomic<bool> in_vehicle{false}; // any seat (the vehicle camera)
     std::atomic<HWND> game_wnd{nullptr}; // the game's foreground window while active
     // Stick look hides the pointer: the game window's WM_SETCURSOR is answered with no cursor.
     std::atomic<bool> hide_cursor{false};
@@ -166,6 +173,10 @@ struct Runtime {
 };
 
 std::unique_ptr<Runtime> g;
+std::atomic<std::uint64_t> g_last_mouse_ms{0};
+std::uint64_t tick_ms() { return GetTickCount64(); }
+void note_mouse_motion() { g_last_mouse_ms.store(tick_ms(), std::memory_order_relaxed); }
+std::atomic<int> g_cam_mode{static_cast<int>(vctx::VehicleCamera::Auto)};
 
 // Folds the real pad on slot 0 into ours: buttons together, the stronger trigger, sticks added.
 void merge_real_pad(vise_mnk::VirtualGamepad& pad) {
@@ -221,7 +232,8 @@ void load_bindings(bool first) {
         return;
     }
     auto b = std::make_shared<const vctx::Bindings>(std::move(*r.bindings));
-    g->want_seat = !b->layers[1].empty() || !b->layers[2].empty();
+    g->want_seat = !b->layers[1].empty() || !b->layers[2].empty() || b->vehicle_camera != vctx::VehicleCamera::On;
+    g_cam_mode = static_cast<int>(b->vehicle_camera);
     g->want_weapon = !b->layers[3].empty();
     {
         std::lock_guard lock(g->bindings_mutex);
@@ -248,12 +260,13 @@ void VISE_CALL on_tick(void*, double) {
     if (!g->want_seat && !g->want_weapon) return;
     vise::NativeCall c;
     const vise::NativeHandle ped = call_handle(h, PLAYER_PED_ID, c);
-    if (!ped.valid()) { g->seat = 0; g->unarmed = -1; return; }
+    if (!ped.valid()) { g->seat = 0; g->unarmed = -1; g->in_vehicle = false; return; }
 
     vctx::Seat seat = vctx::Seat::None;
     if (g->want_seat) {
         c.reset(); c.push_handle(ped);
         const bool sitting = h.invoke_native(IS_PED_SITTING_IN_ANY_VEHICLE, c) == VISE_OK && c.return_bool();
+        g->in_vehicle = sitting;
         if (sitting) {
             c.reset(); c.push_handle(ped); c.push_bool(false);
             const vise::NativeHandle veh = call_handle(h, GET_VEHICLE_PED_IS_USING, c);
@@ -350,6 +363,7 @@ UINT WINAPI raw_data_hook(HRAWINPUT h, UINT cmd, LPVOID data, PUINT size, UINT h
     if (cmd != RID_INPUT || !data || r == UINT(-1) || r < sizeof(RAWINPUTHEADER) + sizeof(RAWMOUSE)) return r;
     auto* ri = static_cast<RAWINPUT*>(data);
     if (ri->header.dwType != RIM_TYPEMOUSE || (ri->data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE)) return r;
+    if (ri->data.mouse.lLastX != 0 || ri->data.mouse.lLastY != 0) note_mouse_motion();
     if (k == 1.0f) { g_rest_x = g_rest_y = 0; return r; }
     const float x = static_cast<float>(ri->data.mouse.lLastX) * k + g_rest_x;
     const float y = static_cast<float>(ri->data.mouse.lLastY) * k + g_rest_y;
@@ -396,6 +410,144 @@ void ads_hook_remove() {
     }
     g_raw_slot = nullptr;
     g_ads_now = 1.0f;
+}
+
+// ---- VehicleCamera: the vehicle camera's auto-centre against the mouse (game 1.0.2.1) ----
+// With a 1:1 mouse look the game's auto-centre pulls the camera back behind the vehicle
+// against the mouse. Its update is called from one place; that call is pointed at
+// cam_update, which lets the update run and then, while it is to be held off, puts the
+// heading and pitch back and its springs at rest. Offsets and logic as the VIctory larp build's
+// vehicle.rs (from LarpCity, larp-dilih, gamingwithhomie/larp and Darner; GPL-3.0).
+constexpr std::uintptr_t kCamCallSite = 0x007c5ee1; // call AUTO_CENTER_UPDATE (rcx = it, edx = flag)
+constexpr std::uintptr_t kCamUpdate = 0x00b69900;
+constexpr std::uint64_t kCamIdleMs = 1500;
+using CamUpdateFn = void(__fastcall*)(void*, std::uint32_t);
+CamUpdateFn g_cam_orig = nullptr;
+std::uint8_t* g_cam_site = nullptr;
+std::int32_t g_cam_rel_orig = 0;
+
+
+bool cam_ptr_ok(std::uint64_t at) { return at >= 0x10000 && (at >> 47) == 0 && (at & 3) == 0; }
+
+bool cam_bypass() {
+    switch (static_cast<vctx::VehicleCamera>(g_cam_mode.load(std::memory_order_relaxed))) {
+    case vctx::VehicleCamera::Off: return true;
+    case vctx::VehicleCamera::On: return false;
+    default: {
+        const std::uint64_t last = g_last_mouse_ms.load(std::memory_order_relaxed);
+        return last != 0 && tick_ms() - last < kCamIdleMs;
+    }
+    }
+}
+
+void cam_reset_spring(std::uint8_t* s, float v) {
+    std::memcpy(s, &v, 4);
+    const float zero = 0.0f, one = 1.0f;
+    std::memcpy(s + 0x04, &zero, 4);
+    std::memcpy(s + 0x10, &v, 4);
+    std::memcpy(s + 0x18, &one, 4);
+}
+
+void __fastcall cam_update(void* ac_ptr, std::uint32_t flag) {
+    const auto ac = reinterpret_cast<std::uint64_t>(ac_ptr);
+    bool hold = false;
+    float h = 0, p = 0;
+    if ((flag & 0xff) == 0 && cam_ptr_ok(ac) && g && g->in_vehicle.load(std::memory_order_relaxed) && cam_bypass()) {
+        std::uint64_t hp = 0, pp = 0;
+        std::memcpy(&hp, reinterpret_cast<void*>(ac + 0xd8), 8);
+        std::memcpy(&pp, reinterpret_cast<void*>(ac + 0xe0), 8);
+        if (cam_ptr_ok(hp) && cam_ptr_ok(pp)) {
+            std::memcpy(&h, reinterpret_cast<void*>(hp), 4);
+            std::memcpy(&p, reinterpret_cast<void*>(pp), 4);
+            hold = std::isfinite(h) && std::isfinite(p);
+        }
+    }
+    g_cam_orig(ac_ptr, flag);
+    if (!hold) return;
+    const float out[4] = {h, p, 0.0f, 0.0f};
+    std::uint64_t op = 0;
+    std::memcpy(&op, reinterpret_cast<void*>(ac + 0xe8), 8);
+    if (cam_ptr_ok(op)) std::memcpy(reinterpret_cast<void*>(op), out, sizeof(out));
+    auto* a = reinterpret_cast<std::uint8_t*>(ac);
+    std::memcpy(a + 0xf0, out, sizeof(out));
+    cam_reset_spring(a + 0x48, 0.0f);
+    cam_reset_spring(a + 0x64, 0.0f);
+    cam_reset_spring(a + 0x80, h);
+    cam_reset_spring(a + 0x9c, p);
+    const float zero = 0.0f;
+    std::memcpy(a + 0x178, &zero, 4);
+}
+
+// Executable memory within 2 GB of `close_to` for a jump to `to` (a call's rel32 must reach it).
+void* cam_jump_near(std::uint8_t* close_to, void* to) {
+    SYSTEM_INFO si{};
+    GetSystemInfo(&si);
+    const std::uintptr_t gran = si.dwAllocationGranularity;
+    const auto origin = reinterpret_cast<std::uintptr_t>(close_to);
+    for (std::uintptr_t off = gran; off < 0x7ff00000u; off += gran) {
+        for (const std::uintptr_t at : {(origin & ~(gran - 1)) - off, (origin & ~(gran - 1)) + off}) {
+            void* m = VirtualAlloc(reinterpret_cast<void*>(at), gran, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+            if (!m) continue;
+            auto* b = static_cast<std::uint8_t*>(m);
+            const std::uint8_t jmp[6] = {0xFF, 0x25, 0, 0, 0, 0}; // jmp [rip+0]
+            std::memcpy(b, jmp, 6);
+            std::memcpy(b + 6, &to, 8);
+            DWORD old = 0;
+            VirtualProtect(m, gran, PAGE_EXECUTE_READ, &old);
+            FlushInstructionCache(GetCurrentProcess(), m, 14);
+            return m;
+        }
+    }
+    return nullptr;
+}
+
+// Writes a call's rel32 in one aligned 8-byte swap (the 4 bytes never straddle a qword here).
+bool cam_write_rel(std::uint8_t* site, std::int32_t from, std::int32_t to) {
+    auto* q = reinterpret_cast<volatile LONG64*>(reinterpret_cast<std::uintptr_t>(site + 1) & ~std::uintptr_t{7});
+    const std::size_t at = static_cast<std::size_t>(site + 1 - reinterpret_cast<std::uint8_t*>(const_cast<LONG64*>(q)));
+    if (at > 4) return false;
+    DWORD old = 0;
+    if (!VirtualProtect(const_cast<LONG64*>(q), 8, PAGE_EXECUTE_READWRITE, &old)) return false;
+    LONG64 cur = *q, want = cur;
+    std::int32_t now = 0;
+    std::memcpy(&now, reinterpret_cast<std::uint8_t*>(&cur) + at, 4);
+    bool ok = now == from;
+    if (ok) {
+        std::memcpy(reinterpret_cast<std::uint8_t*>(&want) + at, &to, 4);
+        ok = InterlockedCompareExchange64(q, want, cur) == cur;
+    }
+    VirtualProtect(const_cast<LONG64*>(q), 8, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), const_cast<LONG64*>(q), 8);
+    return ok;
+}
+
+// Only on the exact 1.0.2.1 code: the call there must still be the game's own (a runner that
+// already hooks it, such as larpcity's or the VIctory build, is left alone).
+const char* cam_install() {
+    auto* base = reinterpret_cast<std::uint8_t*>(GetModuleHandleW(L"game_scarlett_master.exe"));
+    if (!base) return "the game image was not found";
+    auto* site = base + kCamCallSite;
+    if (site[0] != 0xE8) return "not game build 1.0.2.1, or the call is hooked by the runner already";
+    std::int32_t rel = 0;
+    std::memcpy(&rel, site + 1, 4);
+    if (site + 5 + rel != base + kCamUpdate) return "the call is hooked by the runner already, so the runner's own stays";
+    void* jump = cam_jump_near(site, reinterpret_cast<void*>(&cam_update));
+    if (!jump) return "no memory near the game for the jump";
+    const auto to = static_cast<std::int64_t>(reinterpret_cast<std::uint8_t*>(jump) - (site + 5));
+    if (to < INT32_MIN || to > INT32_MAX) return "the jump is out of reach";
+    g_cam_orig = reinterpret_cast<CamUpdateFn>(base + kCamUpdate);
+    if (!cam_write_rel(site, rel, static_cast<std::int32_t>(to))) return "the call could not be patched";
+    g_cam_site = site;
+    g_cam_rel_orig = rel;
+    return nullptr;
+}
+
+void cam_remove() {
+    if (!g_cam_site) return;
+    std::int32_t now = 0;
+    std::memcpy(&now, g_cam_site + 1, 4);
+    cam_write_rel(g_cam_site, now, g_cam_rel_orig);
+    g_cam_site = nullptr;
 }
 
 bool game_focused() {
@@ -470,6 +622,7 @@ LRESULT CALLBACK mouse_hook(int code, WPARAM wparam, LPARAM lparam) {
         case WM_MBUTTONUP: vk = 4; break;
         case WM_XBUTTONDOWN: vk = HIWORD(m->mouseData) == XBUTTON1 ? 5 : 6; is_down = true; break;
         case WM_XBUTTONUP: vk = HIWORD(m->mouseData) == XBUTTON1 ? 5 : 6; break;
+        case WM_MOUSEMOVE: note_mouse_motion(); break;
         case WM_MOUSEWHEEL:
         case WM_MOUSEHWHEEL: {
             const int delta = static_cast<short>(HIWORD(m->mouseData));
@@ -720,6 +873,8 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
         else if (h.register_tick(&on_tick, nullptr, &g->tick) != VISE_OK) log(VISE_LOG_WARN, "no script tick: vehicle layers off");
         g->stop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         g->thread = std::thread(input_thread);
+        if (const char* why = cam_install()) log(VISE_LOG_WARN, std::string("VehicleCamera: not hooked: ") + why);
+        else log(VISE_LOG_INFO, "VehicleCamera: auto-centre hooked (auto / off / on in vise-ctx.ini)");
         log(VISE_LOG_INFO, ads_hook_install() ? "AdsSensitivity: on for the runner's own mouse aim"
                                               : "AdsSensitivity: this runner's mouse aim can't be scaled (stick look only)");
     } catch (...) {
@@ -737,6 +892,7 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host) {
     if (g->stop) SetEvent(g->stop);
     if (g->thread.joinable()) g->thread.join();
     ads_hook_remove();
+    cam_remove();
     if (g->stop) CloseHandle(g->stop);
     log(VISE_LOG_INFO, "shut down");
     g.reset();

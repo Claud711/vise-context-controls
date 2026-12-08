@@ -19,9 +19,9 @@ car.
 Because it is a plugin, it **does not need a recompiled exe**: it works with any runner VISE
 supports (cnf larp, larpcity, Gimzzy, dilih and the others), as long as the game is 1.0.2.1.
 
-> **Status: 0.2.1, experimental.** Tested in game on stock cnf larp (67a25de) with VISE 0.3.1:
-> the context switching (on foot, aiming, driving) works. `Keys = layers` and `AdsSensitivity` on
-> the runner's own aim are new in 0.2 and not yet tested in game. Please report what works and
+> **Status: 0.3.0, experimental.** Tested in game on stock cnf larp (67a25de) with VISE 0.3.1:
+> the context switching (on foot, aiming, driving) works. `Keys = layers`, `AdsSensitivity` on
+> the runner's own aim and `VehicleCamera` are newer and not yet tested in game. Please report what works and
 > what doesn't in the issues.
 
 ## How it works
@@ -92,6 +92,7 @@ RT = W
   |---|---|---|
   | `Keys` | `layers` / `all` | `all` (the default file sets `layers`) |
 | `MouseLook` | `game` / `stick` | `game` |
+| `VehicleCamera` | `auto` (recentre 1.5 s after the mouse stops) / `off` (never) / `on` (the game's own) | `auto` |
     | `AdsSensitivity` | aim speed while aiming on foot (0.05-4); also scales a cnf-based runner's own 1:1 aim | `1` |
 | `Sensitivity`, `InvertY` | numbers / `0`/`1`, stick look only | |
   | `SprintMode` | `click` / `hold` / `tap` / `holda` | `click` |

@@ -193,6 +193,12 @@ int main(int argc, char** argv) {
         CHECK(!parse("Keys = some\n").bindings);
     }
 
+    // VehicleCamera: auto by default; auto / off / on (and 0 / 1).
+    CHECK(parse("A = Space\n").bindings->vehicle_camera == VehicleCamera::Auto);
+    CHECK(parse("VehicleCamera = off\n").bindings->vehicle_camera == VehicleCamera::Off);
+    CHECK(parse("VehicleCamera = 1\n").bindings->vehicle_camera == VehicleCamera::On);
+    CHECK(!parse("VehicleCamera = sometimes\n").bindings);
+
     // Every file given on the command line must parse (the shipped default and example files).
     for (int i = 1; i < argc; ++i) {
         std::ifstream f(argv[i], std::ios::binary);
