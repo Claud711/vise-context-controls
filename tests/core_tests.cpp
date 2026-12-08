@@ -198,6 +198,20 @@ int main(int argc, char** argv) {
     CHECK(parse("A = Space\n").bindings->layers_only);
     CHECK(!parse("MouseLook = stick\nA = Space\n").bindings->layers_only);
 
+    // Keys = all: a layer's left Ctrl beats the base layout's plain Ctrl; the right Ctrl stays B.
+    {
+        const Bindings mb = must("Keys = all\nB = Ctrl\nMoveDown = S\n[Flying]\nMoveDown = LCtrl\n");
+        Engine e; Keys k; k.down = {0xA2, 17}; // the hook keeps the plain key held with either side
+        auto o = run(e, mb, k, 0, Seat::Pilot);
+        CHECK(o.pad.ly == -32767 && (o.pad.buttons & kB) == 0);
+        Engine e2; Keys k2; k2.down = {0xA3, 17};
+        o = run(e2, mb, k2, 0, Seat::Pilot);
+        CHECK(o.pad.ly == 0 && (o.pad.buttons & kB) != 0);
+        Engine e3;
+        o = run(e3, mb, k, 0); // on foot left Ctrl is B as usual
+        CHECK((o.pad.buttons & kB) != 0);
+    }
+
     // VehicleCamera: auto by default; auto / off / on (and 0 / 1).
     CHECK(parse("A = Space\n").bindings->vehicle_camera == VehicleCamera::Auto);
     CHECK(parse("VehicleCamera = off\n").bindings->vehicle_camera == VehicleCamera::Off);

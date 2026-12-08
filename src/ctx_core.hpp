@@ -463,6 +463,14 @@ public:
             const bool owned = owner(b, o.ctx, vk) == scope && (scope == 0 || scope == scope_now);
             const auto mode = b.mode_of(scope, vk, out);
             if (scope == 0 && b.layers_only) return false; // the runner plays the base layout
+            // A plain Shift / Ctrl / Alt in the base layout gives way while the side held is one the
+            // current layer re-binds (e.g. [Flying] MoveDown = LCtrl over B = Ctrl).
+            if (scope == 0 && (vk == 16 || vk == 17 || vk == 18)) {
+                const std::uint8_t l = vk == 16 ? 0xA0 : vk == 17 ? 0xA2 : 0xA4, r = static_cast<std::uint8_t>(l + 1);
+                const bool layer_side = (held(l) && owner(b, o.ctx, l) != 0) || (held(r) && owner(b, o.ctx, r) != 0);
+                const bool free_side = (held(l) && owner(b, o.ctx, l) == 0) || (held(r) && owner(b, o.ctx, r) == 0);
+                if (layer_side && !free_side) return false;
+            }
             if (!mode || *mode == Mode::Held) return owned && acting[vk];
             auto& st = modal_[{scope, vk, out}];
             if (!owned) { st = Modal{}; return false; }
