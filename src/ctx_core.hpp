@@ -190,7 +190,6 @@ struct Bindings {
     float ads = 1.0f;              // look multiplier while LT held on foot
     bool invert_y = false;
     MouseLook mouse_look = MouseLook::Game;
-    bool yield_to_pad = true;      // stand down while a physical controller is connected
     bool enabled = true;
     std::array<bool, 256> bound{}; // every key any line binds
 
@@ -268,7 +267,8 @@ inline ParseResult parse(std::string_view file) {
                 else return fail(line);
                 continue;
             }
-            if (ieq(out, "YieldToPad")) { auto v = flag(input); if (!v) return fail(line); b.yield_to_pad = *v; continue; }
+            // Old (0.1.0) setting: keyboard and controller now always work together.
+            if (ieq(out, "YieldToPad")) { r.ignored.push_back(line); continue; }
             if (ieq(out, "Enabled")) { auto v = flag(input); if (!v) return fail(line); b.enabled = *v; continue; }
             // The larp exe's own settings: accepted so the same file works, not used here.
             if (ieq(out, "NativeAim") || ieq(out, "AimSensitivity") || ieq(out, "MenuMouse") || ieq(out, "Prompts") ||

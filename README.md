@@ -19,7 +19,7 @@ car.
 Because it is a plugin, it **does not need a recompiled exe**: it works with any runner VISE
 supports (cnf larp, larpcity, Gimzzy, dilih and the others), as long as the game is 1.0.2.1.
 
-> **Status: 0.1.0, experimental.** It builds and its unit tests pass, but it has **not been
+> **Status: 0.1.1, experimental.** It builds and its unit tests pass, but it has **not been
 > tested in game yet**. Please report what works and what doesn't in the issues.
 
 ## How it works
@@ -35,8 +35,10 @@ supports (cnf larp, larpcity, Gimzzy, dilih and the others), as long as the game
 - **Mouse movement stays the runner's** (`MouseLook = game`), so a runner's own mouse aim (cnf's
   1:1 aim, for example) keeps working. `MouseLook = stick` turns the mouse into the right stick
   instead, for runners without mouse aim.
-- **Hand-over:** it stands down while the VISE menu is open, when the game loses focus and (with
-  `YieldToPad = 1`) while a physical controller is connected.
+- **Keyboard and controller together:** a real controller keeps working alongside the keyboard.
+  On SDL runners (cnf larp and its forks) the virtual controller sits beside the real one and the
+  runner joins them. On XInput-only runners the real pad on slot 0 is merged into the virtual one.
+- **Hand-over:** it stands down while the VISE menu is open and when the game loses focus.
 
 ## Install
 
@@ -83,13 +85,12 @@ RT = W
   | Setting | Values | Default |
   |---|---|---|
   | `MouseLook` | `game` / `stick` | `game` |
-  | `YieldToPad` | `1` / `0` | `1` |
-  | `Sensitivity`, `AdsSensitivity`, `InvertY` | numbers / `0`/`1`, stick look only | |
+    | `Sensitivity`, `AdsSensitivity`, `InvertY` | numbers / `0`/`1`, stick look only | |
   | `SprintMode` | `click` / `hold` / `tap` / `holda` | `click` |
   | `LongPressMs` | 100–3000 | `600` |
   | `Enabled` | `1` / `0` | `1` |
 
-  `Sensitivity` can also go inside a layer.
+  `Sensitivity` can also go inside a layer. `YieldToPad` (0.1.0) is accepted and ignored.
 
 ## Not (yet) possible from a plugin
 

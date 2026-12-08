@@ -33,7 +33,7 @@
 namespace {
 
 constexpr std::string_view kName = "vise-ctx";
-constexpr std::string_view kVersion = "0.1.0";
+constexpr std::string_view kVersion = "0.1.1";
 constexpr std::string_view kAuthor = "Claud711";
 
 // Natives used (GTA VI 1.0.2.1, signatures as VISE documents them).
@@ -56,8 +56,6 @@ const char* kDefaultIni = R"(# vise-ctx - contextual mouse & keyboard controls (
 
 # Mouse movement: game = the runner keeps it (its own mouse aim), stick = the right stick.
 MouseLook = game
-# Stand down while a physical controller is connected.
-YieldToPad = 1
 # Stick look only (MouseLook = stick): speed, and multiplier while aiming (LT held).
 Sensitivity = 0.135
 AdsSensitivity = 0.6
@@ -139,6 +137,10 @@ struct Runtime {
 
     vise_mnk::XInputVirtualBridge xinput;
     vise_mnk::Sdl3VirtualBridge sdl;
+    // The system's own XInputGetState, to read a real pad on slot 0 past VISE's proxy (whose
+    // virtual pad takes over slot 0) and fold it into ours: keyboard and pad work together.
+    using GetStateFn = DWORD(WINAPI*)(DWORD, void*);
+    GetStateFn real_get_state = nullptr;
 
     HANDLE stop = nullptr;
     std::thread thread;
@@ -146,6 +148,22 @@ struct Runtime {
 };
 
 std::unique_ptr<Runtime> g;
+
+// Folds the real pad on slot 0 into ours: buttons together, the stronger trigger, sticks added.
+void merge_real_pad(vise_mnk::VirtualGamepad& pad) {
+    struct { DWORD packet; WORD buttons; BYTE lt, rt; SHORT lx, ly, rx, ry; } s{};
+    if (g->real_get_state(0, &s) != ERROR_SUCCESS) return;
+    const auto add = [](std::int16_t a, SHORT b) {
+        return static_cast<std::int16_t>(std::clamp<int>(int{a} + int{b}, -32768, 32767));
+    };
+    pad.wButtons = static_cast<std::uint16_t>(pad.wButtons | s.buttons);
+    pad.bLeftTrigger = std::max<std::uint8_t>(pad.bLeftTrigger, s.lt);
+    pad.bRightTrigger = std::max<std::uint8_t>(pad.bRightTrigger, s.rt);
+    pad.sThumbLX = add(pad.sThumbLX, s.lx);
+    pad.sThumbLY = add(pad.sThumbLY, s.ly);
+    pad.sThumbRX = add(pad.sThumbRX, s.rx);
+    pad.sThumbRY = add(pad.sThumbRY, s.ry);
+}
 
 void log(vise_log_level_t level, const std::string& msg) {
     if (g && g->host) vise::Host(g->host).log(level, std::string("[vise-ctx] ") + msg);
@@ -366,7 +384,16 @@ void input_thread() {
     vctx::Engine engine;
     bool pad_on = false;
     int sdl_probe = 0, phys_scan = 0, reload_ticks = 0;
-    bool physical = false;
+    bool physical = false, via_sdl = false, via_xinput = false;
+    {
+        wchar_t sys[MAX_PATH];
+        const UINT n = GetSystemDirectoryW(sys, MAX_PATH);
+        if (n > 0 && n < MAX_PATH) {
+            const std::wstring path = std::wstring(sys, n) + L"\\xinput1_4.dll";
+            if (HMODULE real = LoadLibraryW(path.c_str()))
+                g->real_get_state = reinterpret_cast<Runtime::GetStateFn>(GetProcAddress(real, "XInputGetState"));
+        }
+    }
     vctx::Context last_ctx = vctx::Context::Base;
     using clock = std::chrono::steady_clock;
     const auto start = clock::now();
@@ -393,7 +420,24 @@ void input_thread() {
         if (!g->xinput.available()) g->xinput.attach();
         if (--phys_scan <= 0) {
             phys_scan = 12;
-            physical = g->xinput.has_physical_pad(0) || (g->sdl.available() && g->sdl.has_physical_pad());
+            const bool now_physical = g->xinput.has_physical_pad(0) || (g->sdl.available() && g->sdl.has_physical_pad());
+            if (now_physical != physical) {
+                log(VISE_LOG_INFO, now_physical ? "controller connected: keyboard, mouse and controller all work"
+                                                : "controller gone: keyboard and mouse");
+                physical = now_physical;
+            }
+        }
+        // SDL runners (cnf larp and forks) list our virtual pad beside the real ones and join
+        // them; only runners without SDL get the XInput proxy's slot 0 (real pad folded in).
+        const bool use_sdl = g->sdl.available();
+        const bool use_xinput = !use_sdl && g->xinput.available();
+        if (use_sdl != via_sdl || use_xinput != via_xinput) {
+            log(VISE_LOG_INFO, use_sdl      ? "output: SDL3 virtual controller (joined with any real pad by the runner)"
+                               : use_xinput ? "output: XInput slot 0 (a real pad on slot 0 is merged in)"
+                                            : "output: none yet, keys go to the runner untouched");
+            if (via_xinput && !use_xinput) g->xinput.set_virtual_pad(nullptr, false);
+            via_sdl = use_sdl;
+            via_xinput = use_xinput;
         }
 
         // Stick look needs raw mouse; only registered in that mode (it would take the runner's otherwise).
@@ -405,7 +449,8 @@ void input_thread() {
         }
 
         const bool menu = g->xinput.suppress_mask() != 0; // VISE menu open
-        const bool on = b && b->enabled && game_focused() && !menu && !(b->yield_to_pad && physical);
+        // Keys are only taken while there is somewhere to send them.
+        const bool on = b && b->enabled && game_focused() && !menu && (use_sdl || use_xinput);
         g->active = on;
         if (!on) {
             engine.reset();
@@ -452,8 +497,11 @@ void input_thread() {
         pad.sThumbLY = out.pad.ly;
         pad.sThumbRX = out.pad.rx;
         pad.sThumbRY = out.pad.ry;
-        if (g->xinput.available()) g->xinput.set_virtual_pad(&pad, true);
-        if (g->sdl.available()) g->sdl.set_virtual_pad(&pad, true);
+        if (use_xinput) {
+            if (g->real_get_state) merge_real_pad(pad);
+            g->xinput.set_virtual_pad(&pad, true);
+        }
+        if (use_sdl) g->sdl.set_virtual_pad(&pad, true);
         pad_on = true;
     }
 
