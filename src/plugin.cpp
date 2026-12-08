@@ -24,6 +24,7 @@
 
 #include <atomic>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <chrono>
 #include <filesystem>
@@ -37,7 +38,7 @@
 namespace {
 
 constexpr std::string_view kName = "vise-ctx";
-constexpr std::string_view kVersion = "0.3.0";
+constexpr std::string_view kVersion = "0.3.1";
 constexpr std::string_view kAuthor = "Claud711";
 constexpr std::string_view kHome = "https://github.com/Claud711/vise-context-controls";
 // Origin marker: lets a copy of this plugin be recognised (search a binary for it).
@@ -549,8 +550,19 @@ std::uint8_t* find_game_image() {
     return nullptr;
 }
 
+// The game's own "not in play" flags (1.0.2.1 .data, as the VIctory build's vehicle.rs reads
+// them): front-end UI (map, pause menu), user / menu / system pause.
+std::atomic<std::uint8_t*> g_game_base{nullptr};
+bool game_menu_open() {
+    const auto* base = g_game_base.load(std::memory_order_relaxed);
+    if (!base) return false;
+    const auto flag = [&](std::uintptr_t rva) { return *reinterpret_cast<const volatile std::uint8_t*>(base + rva) != 0; };
+    return flag(0x09848c01) || flag(0x0abbe2e0) || flag(0x0abbe2e1) || flag(0x07446278);
+}
+
 const char* cam_install() {
     auto* base = find_game_image();
+    g_game_base = base;
     if (!base) return "game build 1.0.2.1 was not found in memory";
     auto* site = base + kCamCallSite;
     if (site[0] != 0xE8) return "not game build 1.0.2.1, or the call is hooked by the runner already";
@@ -726,7 +738,8 @@ void input_thread() {
     vctx::Engine engine;
     bool pad_on = false;
     int sdl_probe = 0, phys_scan = 0, reload_ticks = 0;
-    bool physical = false, via_sdl = false, via_xinput = false, clipped = false;
+    bool physical = false, via_sdl = false, via_xinput = false, clipped = false, last_game_menu = false;
+    vise_mnk::VirtualGamepad last_pad{};
     {
         wchar_t sys[MAX_PATH];
         const UINT n = GetSystemDirectoryW(sys, MAX_PATH);
@@ -793,7 +806,14 @@ void input_thread() {
             raw_registered = raw_wnd && RegisterRawInputDevices(&rid, 1, sizeof(rid));
         }
 
-        const bool menu = g->xinput.suppress_mask() != 0; // VISE menu open
+        // The VISE menu, or the game's map / pause menu: the runner's own mouse handles those
+        // (hover, click = A, on the map click sets a waypoint), so nothing is taken.
+        const bool game_menu = game_menu_open();
+        if (game_menu != last_game_menu) {
+            log(VISE_LOG_DEBUG, game_menu ? "game menu or map open: standing aside" : "back in play");
+            last_game_menu = game_menu;
+        }
+        const bool menu = g->xinput.suppress_mask() != 0 || game_menu;
         // Keys are only taken while there is somewhere to send them.
         const bool on = b && b->enabled && game_focused() && !menu && (use_sdl || use_xinput);
         if (on) {
@@ -889,6 +909,14 @@ void input_thread() {
         pad.sThumbLY = out.pad.ly;
         pad.sThumbRX = out.pad.rx;
         pad.sThumbRY = out.pad.ry;
+        if (!(pad == last_pad)) {
+            char buf[160];
+            std::snprintf(buf, sizeof(buf), "pad out: buttons=%04X LT=%u RT=%u left=(%d,%d) right=(%d,%d) [%s]",
+                          pad.wButtons, pad.bLeftTrigger, pad.bRightTrigger, pad.sThumbLX, pad.sThumbLY, pad.sThumbRX,
+                          pad.sThumbRY, vctx::context_name(out.ctx));
+            log(VISE_LOG_DEBUG, buf);
+            last_pad = pad;
+        }
         if (use_xinput) {
             if (g->real_get_state) merge_real_pad(pad);
             g->xinput.set_virtual_pad(&pad, true);
