@@ -121,7 +121,7 @@ RT = W
 
   | Setting | Values | Default |
   |---|---|---|
-  | `Keys` | `layers` / `all` | `all` (the default file sets `layers`) |
+  | `Keys` | `layers` / `all` | `layers` (`all` when `MouseLook = stick`) |
 | `MouseLook` | `game` / `stick` | `game` |
 | `VehicleCamera` | `auto` (recentre 1.5 s after the mouse stops) / `off` (never) / `on` (the game's own) | `auto` |
     | `AdsSensitivity` | aim speed while aiming on foot (0.05-4); also scales a cnf-based runner's own 1:1 aim | `1` |

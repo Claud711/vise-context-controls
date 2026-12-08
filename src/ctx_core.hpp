@@ -218,6 +218,7 @@ struct ParseResult {
 };
 
 inline ParseResult parse(std::string_view file) {
+    bool keys_set = false;
     using namespace detail;
     ParseResult r;
     Bindings b;
@@ -276,6 +277,7 @@ inline ParseResult parse(std::string_view file) {
                 if (t == "LAYERS") b.layers_only = true;
                 else if (t == "ALL") b.layers_only = false;
                 else return fail(line);
+                keys_set = true;
                 continue;
             }
             if (ieq(out, "MouseLook")) {
@@ -338,6 +340,9 @@ inline ParseResult parse(std::string_view file) {
             if (mode != Mode::Held) b.modes[{scope, k, *output}] = mode;
         }
     }
+    // No Keys line (files from 0.1 / 0.2): layers on top of the runner's own mouse & keyboard,
+    // unless the file turns the mouse into the stick (then the runner has no aim to sit on).
+    if (!keys_set) b.layers_only = b.mouse_look == MouseLook::Game;
     r.bindings = std::move(b);
     return r;
 }

@@ -73,7 +73,7 @@ int main(int argc, char** argv) {
     }
 
     const char* file =
-        "Sprint = Shift\nMoveUp = W\nMoveDown = S\nMoveLeft = A\nMoveRight = D\nRT = Mouse1\nLT = Mouse2\n"
+        "Keys = all\nSprint = Shift\nMoveUp = W\nMoveDown = S\nMoveLeft = A\nMoveRight = D\nRT = Mouse1\nLT = Mouse2\n"
         "A = Space\nX = R\nDpadUp = T, Up\nB = H | long\nY = F | toggle\n"
         "[Aiming]\nDpadUp = WheelUp\n"
         "[Driving]\nRT = W\nLT = S\n"
@@ -192,6 +192,10 @@ int main(int argc, char** argv) {
         CHECK(parse("Keys = layers\n").bindings->layers_only && !parse("Keys = all\n").bindings->layers_only);
         CHECK(!parse("Keys = some\n").bindings);
     }
+
+    // No Keys line: layers with the runner's mouse, all with stick look.
+    CHECK(parse("A = Space\n").bindings->layers_only);
+    CHECK(!parse("MouseLook = stick\nA = Space\n").bindings->layers_only);
 
     // VehicleCamera: auto by default; auto / off / on (and 0 / 1).
     CHECK(parse("A = Space\n").bindings->vehicle_camera == VehicleCamera::Auto);

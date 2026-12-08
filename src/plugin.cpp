@@ -188,6 +188,7 @@ struct Runtime {
 
 std::unique_ptr<Runtime> g;
 std::atomic<std::uint64_t> g_last_mouse_ms{0};
+std::atomic<std::uint64_t> g_lbutton_up_ms{0}; // when the left button last went up (the hook)
 std::uint64_t tick_ms() { return GetTickCount64(); }
 void note_mouse_motion() { g_last_mouse_ms.store(tick_ms(), std::memory_order_relaxed); }
 std::atomic<int> g_cam_mode{static_cast<int>(vctx::VehicleCamera::Auto)};
@@ -406,30 +407,44 @@ UINT WINAPI raw_data_hook(HRAWINPUT h, UINT cmd, LPVOID data, PUINT size, UINT h
 }
 
 // Finds larp.exe's import slot for user32's GetRawInputData and points it at raw_data_hook.
-bool ads_hook_install() {
+// larp.exe's import slot for a user32 function (still pointing at user32's own), or null.
+void** user32_import_slot(const char* name) {
     auto* base = reinterpret_cast<std::uint8_t*>(GetModuleHandleW(nullptr));
     const HMODULE user32 = GetModuleHandleW(L"user32.dll");
-    const auto target = user32 ? reinterpret_cast<GetRawInputDataFn>(GetProcAddress(user32, "GetRawInputData")) : nullptr;
-    if (!base || !target) return false;
+    void* target = user32 ? reinterpret_cast<void*>(GetProcAddress(user32, name)) : nullptr;
+    if (!base || !target) return nullptr;
     const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
     const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
     const auto& dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
-    if (!dir.VirtualAddress) return false;
+    if (!dir.VirtualAddress) return nullptr;
     for (auto* d = reinterpret_cast<const IMAGE_IMPORT_DESCRIPTOR*>(base + dir.VirtualAddress); d->Name; ++d) {
         if (_stricmp(reinterpret_cast<const char*>(base + d->Name), "user32.dll") != 0) continue;
         for (auto* t = reinterpret_cast<IMAGE_THUNK_DATA*>(base + d->FirstThunk); t->u1.Function; ++t) {
-            auto* slot = reinterpret_cast<GetRawInputDataFn*>(&t->u1.Function);
-            if (*slot != target) continue;
-            DWORD old = 0;
-            if (!VirtualProtect(slot, sizeof(*slot), PAGE_READWRITE, &old)) return false;
-            g_real_raw = target;
-            *slot = &raw_data_hook;
-            VirtualProtect(slot, sizeof(*slot), old, &old);
-            g_raw_slot = slot;
-            return true;
+            auto* slot = reinterpret_cast<void**>(&t->u1.Function);
+            if (*slot == target) return slot;
         }
     }
-    return false;
+    return nullptr;
+}
+
+// Swaps an import slot's value from `from` to `to` (only if it still holds `from`).
+bool swap_import(void** slot, void* from, void* to) {
+    DWORD old = 0;
+    if (!slot || !VirtualProtect(slot, sizeof(void*), PAGE_READWRITE, &old)) return false;
+    const bool ok = *slot == from;
+    if (ok) *slot = to;
+    VirtualProtect(slot, sizeof(void*), old, &old);
+    return ok;
+}
+
+bool ads_hook_install() {
+    void** slot = user32_import_slot("GetRawInputData");
+    if (!slot) return false;
+    const auto real = reinterpret_cast<GetRawInputDataFn>(*slot);
+    g_real_raw = real;
+    if (!swap_import(slot, reinterpret_cast<void*>(real), reinterpret_cast<void*>(&raw_data_hook))) return false;
+    g_raw_slot = reinterpret_cast<GetRawInputDataFn*>(slot);
+    return true;
 }
 
 void ads_hook_remove() {
@@ -617,6 +632,39 @@ void cam_remove() {
     g_cam_site = nullptr;
 }
 
+// ---- Map and menu clicks: the runner's release race ----
+// The runner's map sets a waypoint on the left button's release message, but only while it
+// still remembers the press; its poll forgets the press as soon as GetAsyncKeyState says the
+// button is up, which it does before the release message is handled. Clicks were hit and miss.
+// While the game's map or a menu is open, larp.exe's GetAsyncKeyState says the left button is
+// still down for 120 ms after it went up, so the release message always comes first.
+using GetAsyncKeyStateFn = SHORT(WINAPI*)(int);
+GetAsyncKeyStateFn g_real_aks = nullptr;
+void** g_aks_slot = nullptr;
+
+SHORT WINAPI aks_hook(int vk) {
+    const SHORT r = g_real_aks(vk);
+    if (vk == VK_LBUTTON && r >= 0) {
+        const std::uint64_t up = g_lbutton_up_ms.load(std::memory_order_relaxed);
+        if (up != 0 && GetTickCount64() - up < 120 && game_menu_open()) return static_cast<SHORT>(0x8000);
+    }
+    return r;
+}
+
+bool aks_hook_install() {
+    void** slot = user32_import_slot("GetAsyncKeyState");
+    if (!slot) return false;
+    g_real_aks = reinterpret_cast<GetAsyncKeyStateFn>(*slot);
+    if (!swap_import(slot, reinterpret_cast<void*>(g_real_aks), reinterpret_cast<void*>(&aks_hook))) return false;
+    g_aks_slot = slot;
+    return true;
+}
+
+void aks_hook_remove() {
+    if (g_aks_slot) swap_import(g_aks_slot, reinterpret_cast<void*>(&aks_hook), reinterpret_cast<void*>(g_real_aks));
+    g_aks_slot = nullptr;
+}
+
 bool game_focused() {
     const HWND fg = GetForegroundWindow();
     DWORD pid = 0;
@@ -691,7 +739,7 @@ LRESULT CALLBACK mouse_hook(int code, WPARAM wparam, LPARAM lparam) {
                 g->click_t = GetTickCount64();
             }
             break;
-        case WM_LBUTTONUP: vk = 1; g->click_hold = false; break;
+        case WM_LBUTTONUP: vk = 1; g->click_hold = false; g_lbutton_up_ms = GetTickCount64(); break;
         case WM_RBUTTONDOWN: vk = 2; is_down = true; break;
         case WM_RBUTTONUP: vk = 2; break;
         case WM_MBUTTONDOWN: vk = 4; is_down = true; break;
@@ -1015,6 +1063,10 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
         g->hook_thread = std::thread(hook_thread);
         if (const char* why = cam_install()) log(VISE_LOG_WARN, std::string("VehicleCamera: not hooked: ") + why);
         else log(VISE_LOG_INFO, "VehicleCamera: auto-centre hooked (auto / off / on in vise-ctx.ini)");
+        if (g_game_base.load()) {
+            if (aks_hook_install()) log(VISE_LOG_INFO, "map and menu clicks: release race fixed");
+            else log(VISE_LOG_WARN, "map and menu clicks: this runner's button check could not be wrapped");
+        }
         log(VISE_LOG_INFO, ads_hook_install() ? "AdsSensitivity: on for the runner's own mouse aim"
                                               : "AdsSensitivity: this runner's mouse aim can't be scaled (stick look only)");
     } catch (...) {
@@ -1035,6 +1087,7 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host) {
     if (DWORD t = g->hook_tid.load()) PostThreadMessageW(t, WM_QUIT, 0, 0);
     if (g->hook_thread.joinable()) g->hook_thread.join();
     ads_hook_remove();
+    aks_hook_remove();
     cam_remove();
     if (g->stop) CloseHandle(g->stop);
     log(VISE_LOG_INFO, "shut down");
