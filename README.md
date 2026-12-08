@@ -13,9 +13,9 @@ change job depending on what you are doing.
 | `[Unarmed]` | on foot, no weapon in hand | left mouse = punch |
 
 Keys a layer doesn't mention keep their normal job. While the weapon wheel's key is held (the
-base layout's `LB`, Tab by default), the layers step aside, so Q / E cycle the wheel in a plane too. A key held while the context changes does
-nothing until you let go, so you never get a stuck or surprise press when you get in or out of a
-car.
+base layout's `LB`, Tab by default), the layers step aside, so Q / E cycle the wheel in a plane too. Keyboard keys held while you get in or out change job at once: walk to a car holding W and W is
+the gas as soon as you sit in it, and still walking when you step out. Mouse buttons held through
+a change of context do nothing until you let go, so there is no surprise shot.
 
 Because it is a plugin, it **does not need a recompiled exe**: it works with any runner VISE
 supports (cnf larp, larpcity, Gimzzy, dilih and the others), as long as the game is 1.0.2.1.

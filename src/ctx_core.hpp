@@ -40,6 +40,7 @@ struct Pad {
 
 // Pseudo virtual keys for the wheel (unassigned VK codes).
 inline constexpr std::uint8_t kWheelUp = 0x0E, kWheelDown = 0x0F, kWheelLeft = 0x0A, kWheelRight = 0x0B;
+inline constexpr bool is_pseudo_key(std::uint8_t vk) { return vk == kWheelUp || vk == kWheelDown || vk == kWheelLeft || vk == kWheelRight; }
 
 inline bool is_wheel(std::uint8_t vk) {
     return vk == kWheelUp || vk == kWheelDown || vk == kWheelLeft || vk == kWheelRight;
@@ -431,6 +432,9 @@ struct StepOutput {
 // The pad the keys make, step by step (about every 8 ms).
 class Engine {
 public:
+    // A held key starts over in the current context (no "rest until let go"): for keys handed
+    // over when the player gets in or out of a vehicle.
+    void take_over(std::uint8_t vk) { pressed_in_[vk] = 0; }
     void reset() {
         pressed_in_.fill(0);
         modal_.clear();

@@ -171,6 +171,7 @@ struct Runtime {
     WNDPROC cursor_orig = nullptr;
     std::array<std::atomic<bool>, 256> down{};
     std::array<std::atomic<bool>, 256> swallowed_down{};
+    std::array<std::atomic<bool>, 256> extended{}; // the key's last press had LLKHF_EXTENDED
     std::mutex wheel_mutex;
     vctx::WheelQueue wheel, tilt;
     std::atomic<long> raw_dx{0}, raw_dy{0};
@@ -725,10 +726,15 @@ bool note(std::uint8_t vk, std::uint8_t generic, bool is_down, bool may_take = t
     return g->swallowed_down[vk].exchange(false);
 }
 
+// Our own hand-over key events (see hand_over): passed by the hook untouched.
+constexpr ULONG_PTR kInjected = 0x56435458; // "VCTX"
+
 LRESULT CALLBACK keyboard_hook(int code, WPARAM wparam, LPARAM lparam) {
     if (code == HC_ACTION && g) {
         const auto* k = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lparam);
+        if (k->dwExtraInfo == kInjected) return CallNextHookEx(nullptr, code, wparam, lparam);
         const bool is_down = wparam == WM_KEYDOWN || wparam == WM_SYSKEYDOWN;
+        if (is_down && k->vkCode < 256) g->extended[k->vkCode] = (k->flags & LLKHF_EXTENDED) != 0;
         // Windows' own shortcuts always pass: the Windows keys, and any key pressed with Alt
         // or a Windows key held (Alt+Tab, Alt+F4, Win+D...) or Ctrl+Esc. Their releases pass
         // too, since note() only takes a release whose press it took.
@@ -824,6 +830,17 @@ LRESULT CALLBACK raw_wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 
 // The keyboard and mouse hooks get a thread that does nothing else: Windows quietly removes a
 // low-level hook whose thread is ever slow to answer, and the input thread waits on SDL at times.
+// Tells the game window a key went down or up (for the runner), marked as ours.
+void inject_key(std::uint8_t vk, bool down) {
+    INPUT in{};
+    in.type = INPUT_KEYBOARD;
+    in.ki.wVk = vk;
+    in.ki.wScan = static_cast<WORD>(MapVirtualKeyW(vk, MAPVK_VK_TO_VSC));
+    in.ki.dwFlags = (down ? 0 : KEYEVENTF_KEYUP) | (g->extended[vk] ? KEYEVENTF_EXTENDEDKEY : 0);
+    in.ki.dwExtraInfo = kInjected;
+    SendInput(1, &in, sizeof(in));
+}
+
 void hook_thread() {
     MSG msg;
     PeekMessageW(&msg, nullptr, 0, 0, PM_NOREMOVE); // the queue, for WM_QUIT
@@ -859,6 +876,7 @@ void input_thread() {
     int sdl_probe = 0, phys_scan = 0, reload_ticks = 0;
     bool physical = false, via_sdl = false, via_xinput = false, clipped = false, last_game_menu = false, last_vise_menu = false;
     const char* last_why = "";
+    int prev_seat = 0;
     vise_mnk::VirtualGamepad last_pad{};
     {
         wchar_t sys[MAX_PATH];
@@ -1032,6 +1050,37 @@ void input_thread() {
 
         const auto out = engine.step(*b, in);
         g->ctx = static_cast<int>(out.ctx);
+
+        // Getting in or out with keys held: keyboard keys change job at once, no re-press. In:
+        // a held key the vehicle's layer re-binds (W = gas) is taken from the runner, which is
+        // told it went up. Out: a held key the plugin had and the runner plays on foot goes back
+        // to it, told it went down (the real release then reaches it). Mouse buttons are not
+        // handed over (no surprise shot), nor is anything on the weapon wheel's step-aside.
+        const int seat_now = static_cast<int>(in.seat);
+        if (seat_now != prev_seat) {
+            const bool in_now = seat_now != 0;
+            for (int i = 8; i < 255; ++i) {
+                const auto vk = static_cast<std::uint8_t>(i);
+                if (vk == VK_SHIFT || vk == VK_CONTROL || vk == VK_MENU || vk == VK_LWIN || vk == VK_RWIN ||
+                    vk == VK_LMENU || vk == VK_RMENU || vctx::is_pseudo_key(vk) || !g->down[vk].load())
+                    continue;
+                const std::uint8_t gen = generic_of(vk);
+                const bool layer_key = vctx::owner(*b, out.ctx, vk) != 0 || (gen && vctx::owner(*b, out.ctx, gen) != 0);
+                if (in_now && layer_key) {
+                    if (b->layers_only && !g->swallowed_down[vk].exchange(true)) inject_key(vk, false);
+                    engine.take_over(vk);
+                    if (gen) engine.take_over(gen);
+                } else if (!in_now) {
+                    if (b->layers_only && !layer_key && g->swallowed_down[vk].exchange(false)) {
+                        inject_key(vk, true);
+                        if (!g->down[vk].load()) inject_key(vk, false); // let go meanwhile
+                    }
+                    engine.take_over(vk);
+                    if (gen) engine.take_over(gen);
+                }
+            }
+            prev_seat = seat_now;
+        }
         // Aiming = a key of the base LT (aim) held, on foot; with or without an [Aiming] layer.
         bool aim_held = false;
         for (auto vk : b->base.axes[vctx::LT]) aim_held = aim_held || g->down[vk].load();
