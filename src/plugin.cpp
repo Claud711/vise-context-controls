@@ -837,7 +837,7 @@ void input_thread() {
     vctx::Engine engine;
     bool pad_on = false;
     int sdl_probe = 0, phys_scan = 0, reload_ticks = 0;
-    bool physical = false, via_sdl = false, via_xinput = false, clipped = false, last_game_menu = false;
+    bool physical = false, via_sdl = false, via_xinput = false, clipped = false, last_game_menu = false, last_vise_menu = false;
     vise_mnk::VirtualGamepad last_pad{};
     {
         wchar_t sys[MAX_PATH];
@@ -912,7 +912,13 @@ void input_thread() {
             log(VISE_LOG_DEBUG, game_menu ? "game menu or map open: standing aside" : "back in play");
             last_game_menu = game_menu;
         }
-        const bool menu = g->xinput.suppress_mask() != 0 || game_menu;
+        const bool vise_menu = g->xinput.suppress_mask() != 0;
+        if (vise_menu != last_vise_menu) {
+            log(VISE_LOG_INFO, vise_menu ? "VISE menu open: standing aside (close it to drive or fly with the keys)"
+                                         : "VISE menu closed");
+            last_vise_menu = vise_menu;
+        }
+        const bool menu = vise_menu || game_menu;
         // Keys are only taken while there is somewhere to send them.
         const bool on = b && b->enabled && game_focused() && !menu && (use_sdl || use_xinput);
         // The game's picture on screen, kept while it has focus (also on its map and menus).
