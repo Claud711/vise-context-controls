@@ -1035,7 +1035,7 @@ void input_thread() {
         // Aiming = a key of the base LT (aim) held, on foot; with or without an [Aiming] layer.
         bool aim_held = false;
         for (auto vk : b->base.axes[vctx::LT]) aim_held = aim_held || g->down[vk].load();
-        const bool on_foot = out.ctx != vctx::Context::Driving && out.ctx != vctx::Context::Flying;
+        const bool on_foot = static_cast<vctx::Seat>(g->seat.load()) == vctx::Seat::None && !g->in_vehicle.load();
         g_ads_now = (b->mouse_look == vctx::MouseLook::Game && aim_held && on_foot) ? b->ads : 1.0f;
         if (out.ctx != last_ctx) {
             log(VISE_LOG_DEBUG, std::string("context: ") + vctx::context_name(out.ctx));

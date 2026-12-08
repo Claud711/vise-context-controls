@@ -445,7 +445,11 @@ public:
         const auto held = [&](std::uint8_t vk) { return in.held && in.held(vk); };
         bool aiming = false;
         for (auto vk : b.base.axes[LT]) aiming = aiming || held(vk);
-        o.ctx = context(b, in.seat, aiming, in.unarmed);
+        // While the weapon wheel's key (the base layout's LB, e.g. Tab) is held, the layers step
+        // aside: every key has its base job, so Q / E cycle the wheel's tabs in a plane too.
+        bool wheel = false;
+        for (const auto& [vk, bit] : b.base.buttons) wheel = wheel || (bit == kLB && held(vk));
+        o.ctx = wheel ? Context::Base : context(b, in.seat, aiming, in.unarmed);
         const auto scope_now = static_cast<std::uint8_t>(layer_of(o.ctx) ? *layer_of(o.ctx) + 1 : 0);
 
         // A key held across a change of context rests until let go.

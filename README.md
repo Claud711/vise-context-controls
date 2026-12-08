@@ -12,7 +12,8 @@ change job depending on what you are doing.
 | `[Flying]` | pilot's seat of a plane or helicopter | W/S throttle, A/D roll, left Shift/Ctrl pitch, Q/E yaw, G landing gear |
 | `[Unarmed]` | on foot, no weapon in hand | left mouse = punch |
 
-Keys a layer doesn't mention keep their normal job. A key held while the context changes does
+Keys a layer doesn't mention keep their normal job. While the weapon wheel's key is held (the
+base layout's `LB`, Tab by default), the layers step aside, so Q / E cycle the wheel in a plane too. A key held while the context changes does
 nothing until you let go, so you never get a stuck or surprise press when you get in or out of a
 car.
 

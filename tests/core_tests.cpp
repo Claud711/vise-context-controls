@@ -198,6 +198,19 @@ int main(int argc, char** argv) {
     CHECK(parse("A = Space\n").bindings->layers_only);
     CHECK(!parse("MouseLook = stick\nA = Space\n").bindings->layers_only);
 
+    // Weapon wheel: while the base LB key (Tab) is held, layers step aside (Q is RB again in a plane).
+    {
+        const Bindings wb = must("Keys = all\nLB = Tab\nRB = Q\n[Flying]\nX = Q\n");
+        Engine e; Keys k; k.down = {'Q'};
+        auto o = run(e, wb, k, 0, Seat::Pilot);
+        CHECK(o.ctx == Context::Flying && (o.pad.buttons & kX) && !(o.pad.buttons & kRB));
+        Engine e2; Keys k2; k2.down = {9};
+        run(e2, wb, k2, 0, Seat::Pilot);                 // Tab first
+        k2.down = {9, 'Q'};
+        o = run(e2, wb, k2, 8, Seat::Pilot);
+        CHECK(o.ctx == Context::Base && (o.pad.buttons & kRB) && (o.pad.buttons & kLB) && !(o.pad.buttons & kX));
+    }
+
     // Keys = all: a layer's left Ctrl beats the base layout's plain Ctrl; the right Ctrl stays B.
     {
         const Bindings mb = must("Keys = all\nB = Ctrl\nMoveDown = S\n[Flying]\nMoveDown = LCtrl\n");
