@@ -38,7 +38,7 @@
 namespace {
 
 constexpr std::string_view kName = "vise-ctx";
-constexpr std::string_view kVersion = "0.3.1";
+constexpr std::string_view kVersion = "0.3.2";
 constexpr std::string_view kAuthor = "Claud711";
 constexpr std::string_view kHome = "https://github.com/Claud711/vise-context-controls";
 // Origin marker: lets a copy of this plugin be recognised (search a binary for it).
@@ -215,6 +215,17 @@ std::filesystem::path module_dir() {
     return std::filesystem::path(buf).parent_path();
 }
 
+// A larp-based runner (cnf, Gimzzy, larpcity, dilih...) started with no mouse & keyboard of
+// its own: no LARP_MNK_BINDINGS (bindings.ini), nor dilih's LARP_CONTROLS / LARP_CONTROLS_INI.
+bool larp_runner_without_mnk() {
+    const auto has = [](const wchar_t* name) { return GetEnvironmentVariableW(name, nullptr, 0) > 0; };
+    wchar_t exe[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    const std::wstring name = std::filesystem::path(exe).filename().wstring();
+    const bool larp = _wcsicmp(name.c_str(), L"larp.exe") == 0 || has(L"LARP_DATA_DIR") || has(L"LARP_CACHE_DIR");
+    return larp && !has(L"LARP_MNK_BINDINGS") && !has(L"LARP_CONTROLS") && !has(L"LARP_CONTROLS_INI");
+}
+
 std::shared_ptr<const vctx::Bindings> current_bindings() {
     std::lock_guard lock(g->bindings_mutex);
     return g->bindings;
@@ -238,6 +249,17 @@ void load_bindings(bool first) {
         log(VISE_LOG_ERROR, g->ini.filename().string() + " not used, " + r.error +
                                 (first ? " (controls off until fixed)" : " (keeping the previous bindings)"));
         return;
+    }
+    // Keys = layers leans on the runner's own mouse & keyboard. A larp runner started without
+    // one (no bindings.ini) has only a built-in key table that switches itself off for good the
+    // first time any controller, ours too, presses something: the keyboard would die on foot.
+    // Then this plugin plays every key, and the mouse turns the right stick.
+    if (r.bindings->layers_only && larp_runner_without_mnk()) {
+        r.bindings->layers_only = false;
+        r.bindings->mouse_look = vctx::MouseLook::Stick;
+        log(VISE_LOG_WARN, "the runner has no bindings.ini (no mouse & keyboard of its own), so Keys = layers can't "
+                           "work: playing every key here, mouse = right stick. Put a bindings.ini beside the "
+                           "runner's options.ini for its 1:1 aim.");
     }
     auto b = std::make_shared<const vctx::Bindings>(std::move(*r.bindings));
     g->want_seat = !b->layers[1].empty() || !b->layers[2].empty() || b->vehicle_camera != vctx::VehicleCamera::On;

@@ -19,7 +19,7 @@ car.
 Because it is a plugin, it **does not need a recompiled exe**: it works with any runner VISE
 supports (cnf larp, larpcity, Gimzzy, dilih and the others), as long as the game is 1.0.2.1.
 
-> **Status: 0.3.1, experimental.** Tested in game on stock cnf larp (67a25de) with VISE 0.3.1:
+> **Status: 0.3.2, experimental.** Tested in game on stock cnf larp (67a25de) with VISE 0.3.1:
 > the context switching (on foot, aiming, driving), `Keys = layers` on top of the runner's own
 > mouse & keyboard, the aiming wheel, `AdsSensitivity` on the runner's 1:1 aim and
 > `VehicleCamera = auto` work. Standing aside on the map and the bike wheelie (Shift) are new in
@@ -81,6 +81,10 @@ supports (cnf larp, larpcity, Gimzzy, dilih and the others), as long as the game
   (VIctory-based builds): you don't need this plugin there. If you use it anyway, leave
   `AdsSensitivity = 1` in `vise-ctx.ini`, or the two multiply. The camera hook sees that the
   runner hooked the call first and stays off.
+- **No `bindings.ini` for the runner:** `Keys = layers` needs the runner's own mouse & keyboard.
+  On a larp-based runner started without one, the plugin switches to `Keys = all` with
+  `MouseLook = stick` by itself, and says so in `vise.log`. Without that, the runner's built-in key
+  table would switch off for good the first time the virtual controller pressed something.
 - **Stock cnf `bindings.ini`:** no `[sections]`, no wheel keys and no `AdsSensitivity` in it. The
   runner turns mouse and keyboard off over a line it doesn't know, and says so in its log with
   "bindings.ini does not read".

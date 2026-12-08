@@ -2,8 +2,8 @@
 #include <winver.h>
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 0,3,1,0
- PRODUCTVERSION 0,3,1,0
+ FILEVERSION 0,3,2,0
+ PRODUCTVERSION 0,3,2,0
  FILEOS VOS_NT_WINDOWS32
  FILETYPE VFT_DLL
 BEGIN
@@ -13,12 +13,12 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "Claud711"
       VALUE "FileDescription", "vise-ctx: contextual mouse & keyboard controls (VISE plugin)"
-      VALUE "FileVersion", "0.3.1"
+      VALUE "FileVersion", "0.3.2"
       VALUE "InternalName", "vise-ctx"
       VALUE "LegalCopyright", "Copyright (C) 2026 Claud711. GPL-3.0-or-later, credit required (NOTICE.md)"
       VALUE "OriginalFilename", "vise-ctx.asi"
       VALUE "ProductName", "vise-ctx - github.com/Claud711/vise-context-controls"
-      VALUE "ProductVersion", "0.3.1"
+      VALUE "ProductVersion", "0.3.2"
       VALUE "Comments", "vise-ctx-origin:74f7bba0-08d8-4cc8-b57e-cd0e3c28f298"
     END
   END
