@@ -59,31 +59,39 @@ constexpr std::uint64_t IS_PED_ARMED = 0xF5C1568E3496F097ULL;                  /
 const char* kDefaultIni = R"(# vise-ctx - contextual mouse & keyboard controls (VISE plugin)
 # by Claud711 - https://github.com/Claud711/vise-context-controls
 # GPL-3.0-or-later, credit required (NOTICE.md). id 74f7bba0-08d8-4cc8-b57e-cd0e3c28f298
-# Same format as larp's bindings.ini. Edit while the game is closed (or save: it reloads by itself).
-# Several keys for one button: commas. The first key is the one you'd show on prompts.
-# Keys: A-Z, 0-9, Space, Enter, Shift, Ctrl, Alt, Tab, Esc, Backspace, Up/Down/Left/Right,
-# F1-F24, Num0-Num9, Mouse1 (left) Mouse2 (right) Mouse3 (wheel click) Mouse4/Mouse5 (side),
-# WheelUp/WheelDown/WheelLeft/WheelRight, or Windows key codes such as 0x68.
-# "Control = keys | tap", "| long" (held at least LongPressMs) or "| toggle" change how a key presses.
+# Uses the same format as larp's bindings.ini. Edit while the game is closed, or just save the
+# file (it reloads automatically).
+# Separate multiple keys for one button with commas. The first key is the one shown on prompts.
+# Available keys: A-Z, 0-9, Space, Enter, Shift, Ctrl, Alt, Tab, Esc, Backspace,
+# Up/Down/Left/Right, F1-F24, Num0-Num9, Mouse1 (left), Mouse2 (right), Mouse3 (wheel click),
+# Mouse4/Mouse5 (side), WheelUp/WheelDown/WheelLeft/WheelRight, or Windows key codes such as 0x68.
+# Add "| tap", "| long" (held for at least LongPressMs), or "| toggle" to change how a key press
+# works (for example, "Control = keys | tap").
 
-# Keys: layers = only keys the [layers] below re-bind are taken, in their context; the runner's own
-# mouse & keyboard (its bindings.ini) does everything else, as usual. all = this plugin plays every
-# key itself (for a runner without its own keyboard mapping; then also MouseLook = stick).
+# Keys mode:
+#   layers = only takes over keys rebound in the [layers] below when you are in those contexts;
+#            your runner's own mouse & keyboard setup (its bindings.ini) handles everything else.
+#   all    = this plugin handles every key itself (for a runner without its own keyboard mapping;
+#            if you use this, also set MouseLook = stick).
 Keys = layers
-# Mouse movement: game = the runner keeps it (its own mouse aim), stick = the right stick.
+# Mouse movement: game = handled by the runner (uses its own mouse aim);
+# stick = emulates the controller's right stick.
 MouseLook = game
-# Vehicle camera (game 1.0.2.1): auto = it swings back behind the vehicle 1.5 s after the mouse
-# stops, as with a pad's right stick; off = it stays where the mouse left it; on = the game's own
-# (pulls back against the mouse all the time).
+# Vehicle camera (game 1.0.2.1):
+#   auto = swings back behind the vehicle 1.5 s after the mouse stops, like a controller's right
+#          stick.
+#   off  = stays where the mouse left it.
+#   on   = uses the game's default camera (constantly pulls back against the mouse).
 VehicleCamera = auto
-# Aim speed while aiming on foot (LT held): 1 = unchanged, 0.6 = 60 %. Works on stick look and on
+# Aiming speed while on foot (LT held): 1 = unchanged, 0.6 = 60%. Works with stick look and with
 # a cnf-based runner's own 1:1 aim. If your runner already has its own AdsSensitivity (in its
-# bindings.ini), leave this at 1, or the two multiply.
+# bindings.ini), leave this at 1 so the two don't multiply.
 AdsSensitivity = 1
-# Stick look only (MouseLook = stick): speed.
+# Mouse speed for stick look (only applies when MouseLook = stick).
 Sensitivity = 0.135
 InvertY = 0
-# Sprint: click (left stick clicked as you start moving), hold, tap (A tapped, GTA V) or holda.
+# Sprint: click (clicks the left stick as you start moving), hold, tap (taps A, like in GTA V),
+# or holda.
 Sprint = Shift
 SprintMode = click
 
@@ -109,12 +117,12 @@ DpadLeft = Mouse4, Left
 DpadRight = Mouse5, G, Right
 
 [Aiming]
-# On foot with the aim key (LT) held: wheel = scope zoom.
+# While aiming on foot (with the aim key, LT, held): mouse wheel controls scope zoom.
 DpadUp = WheelUp
 DpadDown = WheelDown
 
 [Driving]
-# Driver's seat of a car, boat or bike.
+# Active when in the driver's seat of a car, boat, or bike.
 RT = W
 LT = S
 RB = Mouse1
@@ -122,7 +130,8 @@ LB = Mouse2
 MoveDown = Shift
 
 [Flying]
-# Pilot's seat: W/S throttle, A/D roll, left Shift / left Ctrl pitch (nose down / up), Q/E yaw, G landing gear.
+# Active when in the pilot's seat: W/S for throttle, A/D for roll, left Shift / left Ctrl for
+# pitch (nose down / up), Q/E for yaw, and G for landing gear.
 RT = W
 LT = S
 X = Q
