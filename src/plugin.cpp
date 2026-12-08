@@ -74,9 +74,12 @@ MouseLook = game
 # stops, as with a pad's right stick; off = it stays where the mouse left it; on = the game's own
 # (pulls back against the mouse all the time).
 VehicleCamera = auto
-# Stick look only (MouseLook = stick): speed, and multiplier while aiming (LT held).
+# Aim speed while aiming on foot (LT held): 1 = unchanged, 0.6 = 60 %. Works on stick look and on
+# a cnf-based runner's own 1:1 aim. If your runner already has its own AdsSensitivity (in its
+# bindings.ini), leave this at 1, or the two multiply.
+AdsSensitivity = 1
+# Stick look only (MouseLook = stick): speed.
 Sensitivity = 0.135
-AdsSensitivity = 0.6
 InvertY = 0
 # Sprint: click (left stick clicked as you start moving), hold, tap (A tapped, GTA V) or holda.
 Sprint = Shift
@@ -667,6 +670,11 @@ LRESULT CALLBACK raw_wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 
 void input_thread() {
     g->thread_id = GetCurrentThreadId();
+    // Real pixels on this thread (the hooks run here): the hooks' pointer positions, the game
+    // window's rectangle and the pointer clip then agree on displays scaled to 125 %, 150 %...
+    using SetDpiCtx = DPI_AWARENESS_CONTEXT(WINAPI*)(DPI_AWARENESS_CONTEXT);
+    if (auto set = reinterpret_cast<SetDpiCtx>(GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetThreadDpiAwarenessContext")))
+        set(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     const HINSTANCE inst = GetModuleHandleW(nullptr);
     HHOOK kb = SetWindowsHookExW(WH_KEYBOARD_LL, keyboard_hook, inst, 0);
     HHOOK ms = SetWindowsHookExW(WH_MOUSE_LL, mouse_hook, inst, 0);

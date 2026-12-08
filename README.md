@@ -64,6 +64,32 @@ supports (cnf larp, larpcity, Gimzzy, dilih and the others), as long as the game
   runner's 1:1 aim.
 - **Other runners:** if a runner still reacts to keys you bound, tell us which one in the issues.
 
+## Requirements and troubleshooting
+
+- **Game 1.0.2.1 only.** VISE matches the game exe by its build. On any other build VISE's natives
+  and the `VehicleCamera` hook stay off, and so do the `[Driving]`, `[Flying]` and `[Unarmed]`
+  layers.
+- **VISE 0.3.1 or newer** (plugin interface 1.1), installed in the folder the runner's exe
+  starts from, so that its `xinput1_4.dll` is the one loaded.
+- **Windows 10 or 11, 64-bit.** No other runtime is needed.
+- **Output:** the keys a layer re-binds reach the game through VISE's virtual controller. That is
+  SDL3 on runners that ship `SDL3.dll` (cnf larp and its forks), XInput otherwise. If
+  `vise.log` says `output: none yet`, the runner reads neither, and the plugin leaves your keys
+  alone.
+- **Runners that already have context layers, `AdsSensitivity` or `VehicleCamera`**
+  (VIctory-based builds): you don't need this plugin there. If you use it anyway, leave
+  `AdsSensitivity = 1` in `vise-ctx.ini`, or the two multiply. The camera hook sees that the
+  runner hooked the call first and stays off.
+- **Stock cnf `bindings.ini`:** no `[sections]`, no wheel keys and no `AdsSensitivity` in it. The
+  runner turns mouse and keyboard off over a line it doesn't know, and says so in its log with
+  "bindings.ini does not read".
+- **Keyboard layouts:** keys are Windows key codes. On AZERTY or QWERTZ, `W` is the key labelled
+  W wherever it sits, as in the runner's own `bindings.ini`.
+- **Antivirus:** the plugin uses keyboard and mouse hooks and patches one game call, so a
+  heuristic scanner may flag it. The source is here to check and build yourself.
+- **Check `vise.log`** for the `[vise-ctx]` lines: the version and credit, `output: ...`,
+  `VehicleCamera: ...` and `AdsSensitivity: ...`.
+
 ## The file (`plugins/vise-ctx.ini`)
 
 It uses the same format as larp's `bindings.ini`, so you can paste yours in. Lines that only the
