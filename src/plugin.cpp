@@ -156,6 +156,12 @@ struct Runtime {
     std::atomic<HWND> game_wnd{nullptr}; // the game's foreground window while active
     // Its picture (client area) on screen, real pixels, kept by the input thread for the hooks.
     std::atomic<long> game_l{0}, game_t{0}, game_r{0}, game_b{0};
+    std::atomic<bool> focused{false}; // the game window has focus (the rectangle is kept then)
+    // Map / menu click steadying (hook thread only).
+    bool click_hold = false;
+    POINT click_at{};
+    long click_dx = 0, click_dy = 0;
+    ULONGLONG click_t = 0;
     std::thread hook_thread;
     std::atomic<DWORD> hook_tid{0};
     // Stick look hides the pointer: the game window's WM_SETCURSOR is answered with no cursor.
@@ -336,10 +342,11 @@ void VISE_CALL on_tick(void*, double) {
 // --- Input thread: hooks, pad ------------------------------------------------------------
 
 // The pointer is over the game's picture (its client area): clicks elsewhere are never taken.
-bool over_game(POINT pt) {
-    if (!g->game_wnd.load()) return false;
-    return pt.x >= g->game_l.load() && pt.x < g->game_r.load() && pt.y >= g->game_t.load() && pt.y < g->game_b.load();
+bool in_game_rect(POINT pt) {
+    return g->focused.load() && pt.x >= g->game_l.load() && pt.x < g->game_r.load() && pt.y >= g->game_t.load() &&
+           pt.y < g->game_b.load();
 }
+bool over_game(POINT pt) { return g->game_wnd.load() && in_game_rect(pt); }
 
 LRESULT CALLBACK cursor_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
     if (msg == WM_SETCURSOR && LOWORD(lparam) == HTCLIENT && g->hide_cursor) {
@@ -675,15 +682,37 @@ LRESULT CALLBACK mouse_hook(int code, WPARAM wparam, LPARAM lparam) {
         std::uint8_t vk = 0;
         bool is_down = false;
         switch (wparam) {
-        case WM_LBUTTONDOWN: vk = 1; is_down = true; break;
-        case WM_LBUTTONUP: vk = 1; break;
+        case WM_LBUTTONDOWN:
+            vk = 1; is_down = true;
+            if (in_game_rect(m->pt) && game_menu_open()) {
+                g->click_hold = true;
+                g->click_at = m->pt;
+                g->click_dx = g->click_dy = 0;
+                g->click_t = GetTickCount64();
+            }
+            break;
+        case WM_LBUTTONUP: vk = 1; g->click_hold = false; break;
         case WM_RBUTTONDOWN: vk = 2; is_down = true; break;
         case WM_RBUTTONUP: vk = 2; break;
         case WM_MBUTTONDOWN: vk = 4; is_down = true; break;
         case WM_MBUTTONUP: vk = 4; break;
         case WM_XBUTTONDOWN: vk = HIWORD(m->mouseData) == XBUTTON1 ? 5 : 6; is_down = true; break;
         case WM_XBUTTONUP: vk = HIWORD(m->mouseData) == XBUTTON1 ? 5 : 6; break;
-        case WM_MOUSEMOVE: note_mouse_motion(); break;
+        case WM_MOUSEMOVE: {
+            note_mouse_motion();
+            // Map / menu click steadying: the runner takes a left click as A (on the map: set a
+            // waypoint) only if the pointer moved under 4 pixels, else it pans. A high-DPI mouse
+            // wobbles further than that in a plain click, so for its first 250 ms the pointer is
+            // held still unless it is clearly dragged (16+ pixels); then it moves as usual.
+            if (g->click_hold) {
+                g->click_dx += m->pt.x - g->click_at.x;
+                g->click_dy += m->pt.y - g->click_at.y;
+                const long d2 = g->click_dx * g->click_dx + g->click_dy * g->click_dy;
+                if (GetTickCount64() - g->click_t < 250 && d2 < 16 * 16) return 1;
+                g->click_hold = false;
+            }
+            break;
+        }
         case WM_MOUSEWHEEL:
         case WM_MOUSEHWHEEL: {
             const int delta = static_cast<short>(HIWORD(m->mouseData));
@@ -838,7 +867,9 @@ void input_thread() {
         const bool menu = g->xinput.suppress_mask() != 0 || game_menu;
         // Keys are only taken while there is somewhere to send them.
         const bool on = b && b->enabled && game_focused() && !menu && (use_sdl || use_xinput);
-        if (on) {
+        // The game's picture on screen, kept while it has focus (also on its map and menus).
+        const bool focused = game_focused();
+        if (focused) {
             const HWND w = GetForegroundWindow();
             RECT r{};
             if (GetClientRect(w, &r)) {
@@ -847,10 +878,9 @@ void input_thread() {
                 ClientToScreen(w, &br);
                 g->game_l = tl.x; g->game_t = tl.y; g->game_r = br.x; g->game_b = br.y;
             }
-            g->game_wnd = w;
-        } else {
-            g->game_wnd = nullptr;
         }
+        g->focused = focused;
+        g->game_wnd = on ? GetForegroundWindow() : nullptr;
         g->active = on;
         // Stick look: park the pointer in the middle of the game so it can't wander off
         // or click other windows; raw mouse movement still reaches the stick.
