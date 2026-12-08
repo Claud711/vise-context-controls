@@ -35,7 +35,7 @@
 namespace {
 
 constexpr std::string_view kName = "vise-ctx";
-constexpr std::string_view kVersion = "0.2.0";
+constexpr std::string_view kVersion = "0.2.1";
 constexpr std::string_view kAuthor = "Claud711";
 constexpr std::string_view kHome = "https://github.com/Claud711/vise-context-controls";
 // Origin marker: lets a copy of this plugin be recognised (search a binary for it).
@@ -333,6 +333,71 @@ void cursor_refresh() {
     if (GetCursorPos(&p)) SetCursorPos(p.x, p.y);
 }
 
+// ---- AdsSensitivity for a runner's own 1:1 aim (MouseLook = game) ----
+// cnf larp-based runners add up the raw mouse counts GetRawInputData gives them. larp.exe's
+// import of it is pointed here: while aiming on foot the counts are scaled (remainders kept, so
+// slow movement isn't lost). Nothing else changes; the import is put back on shutdown.
+using GetRawInputDataFn = UINT(WINAPI*)(HRAWINPUT, UINT, LPVOID, PUINT, UINT);
+std::atomic<GetRawInputDataFn> g_real_raw{nullptr};
+std::atomic<float> g_ads_now{1.0f};
+GetRawInputDataFn* g_raw_slot = nullptr;
+float g_rest_x = 0, g_rest_y = 0; // the window's thread only
+
+UINT WINAPI raw_data_hook(HRAWINPUT h, UINT cmd, LPVOID data, PUINT size, UINT header) {
+    const auto real = g_real_raw.load();
+    const UINT r = real(h, cmd, data, size, header);
+    const float k = g_ads_now.load(std::memory_order_relaxed);
+    if (cmd != RID_INPUT || !data || r == UINT(-1) || r < sizeof(RAWINPUTHEADER) + sizeof(RAWMOUSE)) return r;
+    auto* ri = static_cast<RAWINPUT*>(data);
+    if (ri->header.dwType != RIM_TYPEMOUSE || (ri->data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE)) return r;
+    if (k == 1.0f) { g_rest_x = g_rest_y = 0; return r; }
+    const float x = static_cast<float>(ri->data.mouse.lLastX) * k + g_rest_x;
+    const float y = static_cast<float>(ri->data.mouse.lLastY) * k + g_rest_y;
+    ri->data.mouse.lLastX = static_cast<LONG>(x);
+    ri->data.mouse.lLastY = static_cast<LONG>(y);
+    g_rest_x = x - static_cast<float>(ri->data.mouse.lLastX);
+    g_rest_y = y - static_cast<float>(ri->data.mouse.lLastY);
+    return r;
+}
+
+// Finds larp.exe's import slot for user32's GetRawInputData and points it at raw_data_hook.
+bool ads_hook_install() {
+    auto* base = reinterpret_cast<std::uint8_t*>(GetModuleHandleW(nullptr));
+    const HMODULE user32 = GetModuleHandleW(L"user32.dll");
+    const auto target = user32 ? reinterpret_cast<GetRawInputDataFn>(GetProcAddress(user32, "GetRawInputData")) : nullptr;
+    if (!base || !target) return false;
+    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
+    const auto& dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    if (!dir.VirtualAddress) return false;
+    for (auto* d = reinterpret_cast<const IMAGE_IMPORT_DESCRIPTOR*>(base + dir.VirtualAddress); d->Name; ++d) {
+        if (_stricmp(reinterpret_cast<const char*>(base + d->Name), "user32.dll") != 0) continue;
+        for (auto* t = reinterpret_cast<IMAGE_THUNK_DATA*>(base + d->FirstThunk); t->u1.Function; ++t) {
+            auto* slot = reinterpret_cast<GetRawInputDataFn*>(&t->u1.Function);
+            if (*slot != target) continue;
+            DWORD old = 0;
+            if (!VirtualProtect(slot, sizeof(*slot), PAGE_READWRITE, &old)) return false;
+            g_real_raw = target;
+            *slot = &raw_data_hook;
+            VirtualProtect(slot, sizeof(*slot), old, &old);
+            g_raw_slot = slot;
+            return true;
+        }
+    }
+    return false;
+}
+
+void ads_hook_remove() {
+    if (!g_raw_slot) return;
+    DWORD old = 0;
+    if (VirtualProtect(g_raw_slot, sizeof(*g_raw_slot), PAGE_READWRITE, &old)) {
+        if (*g_raw_slot == &raw_data_hook) *g_raw_slot = g_real_raw.load();
+        VirtualProtect(g_raw_slot, sizeof(*g_raw_slot), old, &old);
+    }
+    g_raw_slot = nullptr;
+    g_ads_now = 1.0f;
+}
+
 bool game_focused() {
     const HWND fg = GetForegroundWindow();
     DWORD pid = 0;
@@ -560,6 +625,7 @@ void input_thread() {
         }
         if (!on) {
             engine.reset();
+            g_ads_now = 1.0f;
             { std::lock_guard lock(g->wheel_mutex); g->wheel.clear(); g->tilt.clear(); }
             g->raw_dx = 0; g->raw_dy = 0;
             if (pad_on) {
@@ -592,6 +658,11 @@ void input_thread() {
 
         const auto out = engine.step(*b, in);
         g->ctx = static_cast<int>(out.ctx);
+        // Aiming = a key of the base LT (aim) held, on foot; with or without an [Aiming] layer.
+        bool aim_held = false;
+        for (auto vk : b->base.axes[vctx::LT]) aim_held = aim_held || g->down[vk].load();
+        const bool on_foot = out.ctx != vctx::Context::Driving && out.ctx != vctx::Context::Flying;
+        g_ads_now = (b->mouse_look == vctx::MouseLook::Game && aim_held && on_foot) ? b->ads : 1.0f;
         if (out.ctx != last_ctx) {
             log(VISE_LOG_DEBUG, std::string("context: ") + vctx::context_name(out.ctx));
             last_ctx = out.ctx;
@@ -649,6 +720,8 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
         else if (h.register_tick(&on_tick, nullptr, &g->tick) != VISE_OK) log(VISE_LOG_WARN, "no script tick: vehicle layers off");
         g->stop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         g->thread = std::thread(input_thread);
+        log(VISE_LOG_INFO, ads_hook_install() ? "AdsSensitivity: on for the runner's own mouse aim"
+                                              : "AdsSensitivity: this runner's mouse aim can't be scaled (stick look only)");
     } catch (...) {
         g.reset();
         return VISE_ERR_INTERNAL;
@@ -663,6 +736,7 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host) {
     if (vise_handle_valid(g->tick)) vise::Host(host).unregister_tick(g->tick);
     if (g->stop) SetEvent(g->stop);
     if (g->thread.joinable()) g->thread.join();
+    ads_hook_remove();
     if (g->stop) CloseHandle(g->stop);
     log(VISE_LOG_INFO, "shut down");
     g.reset();

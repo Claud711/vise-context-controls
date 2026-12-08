@@ -19,7 +19,7 @@ car.
 Because it is a plugin, it **does not need a recompiled exe**: it works with any runner VISE
 supports (cnf larp, larpcity, Gimzzy, dilih and the others), as long as the game is 1.0.2.1.
 
-> **Status: 0.2.0, experimental.** It builds and its unit tests pass, but it has **not been
+> **Status: 0.2.1, experimental.** It builds and its unit tests pass, but it has **not been
 > tested in game yet**. Please report what works and what doesn't in the issues.
 
 ## How it works
@@ -90,7 +90,8 @@ RT = W
   |---|---|---|
   | `Keys` | `layers` / `all` | `all` (the default file sets `layers`) |
 | `MouseLook` | `game` / `stick` | `game` |
-    | `Sensitivity`, `AdsSensitivity`, `InvertY` | numbers / `0`/`1`, stick look only | |
+    | `AdsSensitivity` | aim speed while aiming on foot (0.05-4); also scales a cnf-based runner's own 1:1 aim | `1` |
+| `Sensitivity`, `InvertY` | numbers / `0`/`1`, stick look only | |
   | `SprintMode` | `click` / `hold` / `tap` / `holda` | `click` |
   | `LongPressMs` | 100–3000 | `600` |
   | `Enabled` | `1` / `0` | `1` |
