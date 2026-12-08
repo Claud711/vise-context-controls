@@ -1,5 +1,7 @@
 // Unit tests for the portable core (parsing, contexts, the pad). No game, no VISE needed.
+// Copyright (C) 2026 Claud711 - https://github.com/Claud711/vise-context-controls
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms (GPL-3.0 section 7): keep the credit, mark changed copies. See NOTICE.md.
 #include "ctx_core.hpp"
 
 #include <cstdio>

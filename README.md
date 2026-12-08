@@ -19,7 +19,7 @@ car.
 Because it is a plugin, it **does not need a recompiled exe**: it works with any runner VISE
 supports (cnf larp, larpcity, Gimzzy, dilih and the others), as long as the game is 1.0.2.1.
 
-> **Status: 0.1.1, experimental.** It builds and its unit tests pass, but it has **not been
+> **Status: 0.1.2, experimental.** It builds and its unit tests pass, but it has **not been
 > tested in game yet**. Please report what works and what doesn't in the issues.
 
 ## How it works
@@ -114,7 +114,18 @@ The output is `build/Release/vise-ctx.asi`. It is self-contained: it needs no VC
 
 ## Licence and credits
 
-GPL-3.0-or-later (see `LICENSE`).
+**vise-ctx by Claud711 - https://github.com/Claud711/vise-context-controls**
+
+GPL-3.0-or-later (see `LICENSE`), with additional terms under GPL-3.0 section 7 (see
+`NOTICE.md`):
+- If you share it or a changed version, keep this credit.
+- Mark a changed version as changed, and don't present it as the original.
+
+The GPL lets anyone sell it, but whoever does must hand over the source under the same licence,
+so it can always be had for free.
+
+Every build carries the marker `vise-ctx-origin:74f7bba0-08d8-4cc8-b57e-cd0e3c28f298` (and
+Claud711 in its Properties > Details), so copies can be recognised.
 
 - **Bindings format, layer rules, sprint and key modes:** follow the mouse-and-keyboard code of
   the VIctory larp build, which is cnf larp-based (GPL-3.0).

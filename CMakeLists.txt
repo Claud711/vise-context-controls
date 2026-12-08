@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(vise_ctx LANGUAGES CXX)
+project(vise_ctx LANGUAGES CXX RC)
 
 # Path to a VISE source checkout (https://github.com/letilav0/VISE): the SDK headers and
 # vise-mnk's virtual controller bridges come from there.
@@ -16,7 +16,7 @@ if(MSVC)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 
-add_library(vise_ctx SHARED src/plugin.cpp)
+add_library(vise_ctx SHARED src/plugin.cpp src/version.rc)
 set_target_properties(vise_ctx PROPERTIES PREFIX "" OUTPUT_NAME "vise-ctx" SUFFIX ".asi")
 target_include_directories(vise_ctx PRIVATE src "${VISE_DIR}/sdk/include" "${VISE_DIR}/plugins/vise-mnk/src")
 target_compile_definitions(vise_ctx PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)

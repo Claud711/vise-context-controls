@@ -1,8 +1,10 @@
 // vise-ctx: contextual mouse & keyboard controls for GTA VI (1.0.2.1) as a VISE plugin.
+// Copyright (C) 2026 Claud711 - https://github.com/Claud711/vise-context-controls
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms (GPL-3.0 section 7): keep the credit, mark changed copies. See NOTICE.md.
 // Portable core: bindings.ini parsing, context layers and the virtual pad they make.
 // No Windows or VISE types here, so the unit tests build anywhere.
 //
-// SPDX-License-Identifier: GPL-3.0-or-later
 // The bindings format, the layer rules and the sprint / key-mode behaviour follow the
 // mouse-and-keyboard code of the VIctory larp build (GPL-3.0); key modes after
 // larp-dilih's controls.ini (GPL-3.0).

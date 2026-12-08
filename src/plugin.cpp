@@ -1,4 +1,7 @@
 // vise-ctx: contextual mouse & keyboard controls for GTA VI (1.0.2.1) as a VISE plugin.
+// Copyright (C) 2026 Claud711 - https://github.com/Claud711/vise-context-controls
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional terms (GPL-3.0 section 7): keep the credit, mark changed copies. See NOTICE.md.
 //
 // - Reads plugins/vise-ctx.ini (the larp bindings.ini format: base lines, then [Aiming],
 //   [Driving], [Flying], [Unarmed] layers).
@@ -9,7 +12,6 @@
 // - Mouse movement stays the runner's (MouseLook = game), so a runner's own mouse aim keeps
 //   working; MouseLook = stick turns it into the right stick instead.
 //
-// SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "ctx_core.hpp"
 
@@ -35,6 +37,10 @@ namespace {
 constexpr std::string_view kName = "vise-ctx";
 constexpr std::string_view kVersion = "0.1.2";
 constexpr std::string_view kAuthor = "Claud711";
+constexpr std::string_view kHome = "https://github.com/Claud711/vise-context-controls";
+// Origin marker: lets a copy of this plugin be recognised (search a binary for it).
+extern "C" __declspec(dllexport) const char vise_ctx_origin[] =
+    "vise-ctx-origin:74f7bba0-08d8-4cc8-b57e-cd0e3c28f298 by Claud711 https://github.com/Claud711/vise-context-controls GPL-3.0-or-later, credit required";
 
 // Natives used (GTA VI 1.0.2.1, signatures as VISE documents them).
 constexpr std::uint64_t PLAYER_PED_ID = 0x6471F11FF69D8A77ULL;                 // ->h
@@ -47,6 +53,8 @@ constexpr std::uint64_t IS_THIS_MODEL_A_HELI = 0xB9874E62FB539C94ULL;          /
 constexpr std::uint64_t IS_PED_ARMED = 0xF5C1568E3496F097ULL;                  // h,i32->b
 
 const char* kDefaultIni = R"(# vise-ctx - contextual mouse & keyboard controls (VISE plugin)
+# by Claud711 - https://github.com/Claud711/vise-context-controls
+# GPL-3.0-or-later, credit required (NOTICE.md). id 74f7bba0-08d8-4cc8-b57e-cd0e3c28f298
 # Same format as larp's bindings.ini. Edit while the game is closed (or save: it reloads by itself).
 # Several keys for one button: commas. The first key is the one you'd show on prompts.
 # Keys: A-Z, 0-9, Space, Enter, Shift, Ctrl, Alt, Tab, Esc, Backspace, Up/Down/Left/Right,
@@ -578,7 +586,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
         return VISE_ERR_INTERNAL;
     }
     vise::fill_info(info, kName, kVersion, kAuthor);
-    log(VISE_LOG_INFO, std::string("v") + std::string(kVersion) + " up");
+    log(VISE_LOG_INFO, std::string("v") + std::string(kVersion) + " up - by Claud711, " + std::string(kHome) + " (" + vise_ctx_origin + ")");
     return VISE_OK;
 }
 
