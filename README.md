@@ -20,7 +20,7 @@ a change of context do nothing until you let go, so there is no surprise shot.
 Because it is a plugin, it **does not need a recompiled exe**: it works with any runner VISE
 supports (cnf larp, larpcity, Gimzzy, dilih and the others), as long as the game is 1.0.2.1.
 
-> **Status: 0.3.2, experimental.** Tested in game on stock cnf larp (67a25de) with VISE 0.3.1:
+> **Status: 0.4.0, experimental.** Tested in game on stock cnf larp (67a25de) with VISE 0.3.1:
 > the context switching (on foot, aiming, driving), `Keys = layers` on top of the runner's own
 > mouse & keyboard, the aiming wheel, `AdsSensitivity` on the runner's 1:1 aim and
 > `VehicleCamera = auto` work. Standing aside on the map and the bike wheelie (Shift) are new in

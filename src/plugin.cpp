@@ -38,7 +38,7 @@
 namespace {
 
 constexpr std::string_view kName = "vise-ctx";
-constexpr std::string_view kVersion = "0.3.2";
+constexpr std::string_view kVersion = "0.4.0";
 constexpr std::string_view kAuthor = "Claud711";
 constexpr std::string_view kHome = "https://github.com/Claud711/vise-context-controls";
 // Origin marker: lets a copy of this plugin be recognised (search a binary for it).
