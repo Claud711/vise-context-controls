@@ -19,7 +19,7 @@ car.
 Because it is a plugin, it **does not need a recompiled exe**: it works with any runner VISE
 supports (cnf larp, larpcity, Gimzzy, dilih and the others), as long as the game is 1.0.2.1.
 
-> **Status: 0.1.3, experimental.** It builds and its unit tests pass, but it has **not been
+> **Status: 0.2.0, experimental.** It builds and its unit tests pass, but it has **not been
 > tested in game yet**. Please report what works and what doesn't in the issues.
 
 ## How it works
@@ -52,10 +52,14 @@ supports (cnf larp, larpcity, Gimzzy, dilih and the others), as long as the game
 
 ### Runner notes
 
-- **cnf larp and its forks:** keep your `bindings.ini`, so the runner keeps its 1:1 mouse aim. The
-  plugin takes the bound keys away from it, so there's no double input. Without a `bindings.ini`
-  the runner has no mouse aim of its own; set `MouseLook = stick`. The runner's built-in keyboard
-  table switches itself off once a controller (the plugin's virtual one) is used.
+- **cnf larp and its forks (recommended):** keep the runner's `bindings.ini` with your base layout,
+  and use `Keys = layers` with `MouseLook = game`. The runner then plays the normal keys, aims 1:1
+  and handles the pointer and menus as usual. The plugin only takes the keys a layer re-binds, and
+  only in that context (W is gas only while driving, for example). Stock runners reject
+  `[sections]` and unknown lines in their `bindings.ini`, so the layers go only in `vise-ctx.ini`.
+- **Runners without their own mouse & keyboard:** `Keys = all` and `MouseLook = stick`. The plugin
+  then plays every key and turns the mouse into the right stick, which is less direct than a
+  runner's 1:1 aim.
 - **Other runners:** if a runner still reacts to keys you bound, tell us which one in the issues.
 
 ## The file (`plugins/vise-ctx.ini`)
@@ -84,7 +88,8 @@ RT = W
 
   | Setting | Values | Default |
   |---|---|---|
-  | `MouseLook` | `game` / `stick` | `game` |
+  | `Keys` | `layers` / `all` | `all` (the default file sets `layers`) |
+| `MouseLook` | `game` / `stick` | `game` |
     | `Sensitivity`, `AdsSensitivity`, `InvertY` | numbers / `0`/`1`, stick look only | |
   | `SprintMode` | `click` / `hold` / `tap` / `holda` | `click` |
   | `LongPressMs` | 100–3000 | `600` |

@@ -176,6 +176,23 @@ int main(int argc, char** argv) {
         CHECK(!w.poll(200));
     }
 
+    // Keys = layers: the base layout is the runner's; only layer keys play, in their context.
+    {
+        Bindings lb = b; lb.layers_only = true;
+        Engine e; Keys k; k.down = {'W', 32};
+        auto o = run(e, lb, k, 0);
+        CHECK(o.pad.ly == 0 && o.pad.buttons == 0);              // on foot: nothing from us
+        Engine e2;
+        o = run(e2, lb, k, 0, Seat::Driver);
+        CHECK(o.pad.rt == 255 && o.pad.ly == 0 && (o.pad.buttons & kA) == 0); // W = gas; Space stays the runner's
+        CHECK(owner(lb, Context::Driving, 'W') != 0 && owner(lb, Context::Driving, 32) == 0);
+        Engine e3; Keys k3; k3.down = {2, kWheelUp};
+        o = run(e3, lb, k3, 0);
+        CHECK(o.ctx == Context::Aiming && (o.pad.buttons & kUp) && o.pad.lt == 0); // wheel zooms; LT is the runner's
+        CHECK(parse("Keys = layers\n").bindings->layers_only && !parse("Keys = all\n").bindings->layers_only);
+        CHECK(!parse("Keys = some\n").bindings);
+    }
+
     // Every file given on the command line must parse (the shipped default and example files).
     for (int i = 1; i < argc; ++i) {
         std::ifstream f(argv[i], std::ios::binary);

@@ -35,7 +35,7 @@
 namespace {
 
 constexpr std::string_view kName = "vise-ctx";
-constexpr std::string_view kVersion = "0.1.3";
+constexpr std::string_view kVersion = "0.2.0";
 constexpr std::string_view kAuthor = "Claud711";
 constexpr std::string_view kHome = "https://github.com/Claud711/vise-context-controls";
 // Origin marker: lets a copy of this plugin be recognised (search a binary for it).
@@ -62,6 +62,10 @@ const char* kDefaultIni = R"(# vise-ctx - contextual mouse & keyboard controls (
 # WheelUp/WheelDown/WheelLeft/WheelRight, or Windows key codes such as 0x68.
 # "Control = keys | tap", "| long" (held at least LongPressMs) or "| toggle" change how a key presses.
 
+# Keys: layers = only keys the [layers] below re-bind are taken, in their context; the runner's own
+# mouse & keyboard (its bindings.ini) does everything else, as usual. all = this plugin plays every
+# key itself (for a runner without its own keyboard mapping; then also MouseLook = stick).
+Keys = layers
 # Mouse movement: game = the runner keeps it (its own mouse aim), stick = the right stick.
 MouseLook = game
 # Stick look only (MouseLook = stick): speed, and multiplier while aiming (LT held).
@@ -137,6 +141,7 @@ struct Runtime {
 
     // Input state from the hooks.
     std::atomic<bool> active{false};
+    std::atomic<int> ctx{0}; // vctx::Context of the last step
     std::atomic<HWND> game_wnd{nullptr}; // the game's foreground window while active
     // Stick look hides the pointer: the game window's WM_SETCURSOR is answered with no cursor.
     std::atomic<bool> hide_cursor{false};
@@ -354,7 +359,12 @@ bool note(std::uint8_t vk, std::uint8_t generic, bool is_down) {
     if (generic == VK_MENU) g->down[VK_MENU] = g->down[VK_LMENU] || g->down[VK_RMENU];
     const bool bound = b && (b->bound[vk] || (generic && b->bound[generic]));
     if (is_down) {
-        const bool take = bound && g->active;
+        bool take = bound && g->active;
+        // Keys = layers: only a key the current context's layer re-binds is taken.
+        if (take && b->layers_only) {
+            const auto c = static_cast<vctx::Context>(g->ctx.load());
+            take = vctx::owner(*b, c, vk) != 0 || (generic && vctx::owner(*b, c, generic) != 0);
+        }
         if (take) g->swallowed_down[vk] = true;
         return take;
     }
@@ -402,7 +412,11 @@ LRESULT CALLBACK mouse_hook(int code, WPARAM wparam, LPARAM lparam) {
             const std::uint8_t pos = vertical ? vctx::kWheelUp : vctx::kWheelRight;
             const std::uint8_t neg = vertical ? vctx::kWheelDown : vctx::kWheelLeft;
             auto b = current_bindings();
-            const bool bound = b && (b->bound[pos] || b->bound[neg]);
+            bool bound = b && (b->bound[pos] || b->bound[neg]);
+            if (bound && b->layers_only) {
+                const auto c = static_cast<vctx::Context>(g->ctx.load());
+                bound = vctx::owner(*b, c, pos) != 0 || vctx::owner(*b, c, neg) != 0;
+            }
             if (bound && g->active && over_game(m->pt)) {
                 std::lock_guard lock(g->wheel_mutex);
                 (vertical ? g->wheel : g->tilt).scroll(delta, pos, neg);
@@ -577,6 +591,7 @@ void input_thread() {
         in.mouse_dy = static_cast<float>(g->raw_dy.exchange(0));
 
         const auto out = engine.step(*b, in);
+        g->ctx = static_cast<int>(out.ctx);
         if (out.ctx != last_ctx) {
             log(VISE_LOG_DEBUG, std::string("context: ") + vctx::context_name(out.ctx));
             last_ctx = out.ctx;

@@ -192,6 +192,10 @@ struct Bindings {
     float ads = 1.0f;              // look multiplier while LT held on foot
     bool invert_y = false;
     MouseLook mouse_look = MouseLook::Game;
+    // Keys = layers: only the keys a context layer re-binds are taken (while in that context);
+    // the runner's own mouse & keyboard (its bindings.ini) does everything else. Keys = all:
+    // this plugin plays every bound key itself (runners without their own keyboard mapping).
+    bool layers_only = false;
     bool enabled = true;
     std::array<bool, 256> bound{}; // every key any line binds
 
@@ -262,6 +266,13 @@ inline ParseResult parse(std::string_view file) {
             if (ieq(out, "InvertY")) { auto v = flag(input); if (!v) return fail(line); b.invert_y = *v; continue; }
             if (ieq(out, "SprintMode")) { auto v = parse_sprint(input); if (!v) return fail(line); b.sprint_mode = *v; continue; }
             if (ieq(out, "LongPressMs")) { auto v = number(input); if (!v || *v < 100 || *v > 3000) return fail(line); b.long_press_ms = static_cast<std::uint32_t>(*v); continue; }
+            if (ieq(out, "Keys")) {
+                const std::string t = upper(input);
+                if (t == "LAYERS") b.layers_only = true;
+                else if (t == "ALL") b.layers_only = false;
+                else return fail(line);
+                continue;
+            }
             if (ieq(out, "MouseLook")) {
                 const std::string t = upper(input);
                 if (t == "GAME" || t == "RUNNER") b.mouse_look = MouseLook::Game;
@@ -434,6 +445,7 @@ public:
         const auto press = [&](std::uint8_t scope, std::uint8_t vk, Out out) {
             const bool owned = owner(b, o.ctx, vk) == scope && (scope == 0 || scope == scope_now);
             const auto mode = b.mode_of(scope, vk, out);
+            if (scope == 0 && b.layers_only) return false; // the runner plays the base layout
             if (!mode || *mode == Mode::Held) return owned && acting[vk];
             auto& st = modal_[{scope, vk, out}];
             if (!owned) { st = Modal{}; return false; }
@@ -466,7 +478,7 @@ public:
         bool sprint_key = false;
         for (auto vk : b.sprint) sprint_key = sprint_key || (acting[vk] && owner(b, o.ctx, vk) == 0);
         const bool on_foot = o.ctx != Context::Driving && o.ctx != Context::Flying;
-        buttons |= sprint_step(on_foot && moving && sprint_key, in.now_ms, b.sprint_mode);
+        if (!b.layers_only) buttons |= sprint_step(on_foot && moving && sprint_key, in.now_ms, b.sprint_mode);
 
         // Stick look from the mouse (MouseLook = stick); the look keys win while held.
         const bool vehicle = !on_foot;
