@@ -53,6 +53,7 @@ constexpr std::uint64_t GET_PED_IN_VEHICLE_SEAT = 0x8F49AC9944BF22DDULL;       /
 constexpr std::uint64_t GET_ENTITY_MODEL = 0x6DEF2C9A2589560CULL;              // h->u64
 constexpr std::uint64_t IS_THIS_MODEL_A_PLANE = 0x535078529427C5E3ULL;         // u64->b
 constexpr std::uint64_t IS_THIS_MODEL_A_HELI = 0xB9874E62FB539C94ULL;          // u64->b
+constexpr std::uint64_t GET_VEHICLE_CLASS = 0xB9A1D69F41F0839EULL;             // h->i32
 constexpr std::uint64_t IS_PED_ARMED = 0xF5C1568E3496F097ULL;                  // h,i32->b
 
 const char* kDefaultIni = R"(# vise-ctx - contextual mouse & keyboard controls (VISE plugin)
@@ -316,10 +317,24 @@ void VISE_CALL on_tick(void*, double) {
                     bool air = false;
                     if (model != 0) {
                         c.reset(); c.push_u64(model);
-                        air = h.invoke_native(IS_THIS_MODEL_A_PLANE, c) == VISE_OK && c.return_bool();
-                        if (!air) {
-                            c.reset(); c.push_u64(model);
-                            air = h.invoke_native(IS_THIS_MODEL_A_HELI, c) == VISE_OK && c.return_bool();
+                        const vise_status_t rp = h.invoke_native(IS_THIS_MODEL_A_PLANE, c);
+                        const bool plane = rp == VISE_OK && c.return_bool();
+                        c.reset(); c.push_u64(model);
+                        const vise_status_t rh = h.invoke_native(IS_THIS_MODEL_A_HELI, c);
+                        const bool heli = rh == VISE_OK && c.return_bool();
+                        c.reset(); c.push_handle(veh);
+                        const vise_status_t rc = h.invoke_native(GET_VEHICLE_CLASS, c);
+                        const int cls = rc == VISE_OK ? static_cast<int>(c.return_u64() & 0xffffffffu) : -1;
+                        air = plane || heli;
+                        static std::uint64_t logged_model = 0;
+                        if (model != logged_model) {
+                            logged_model = model;
+                            char buf[200];
+                            std::snprintf(buf, sizeof(buf),
+                                          "vehicle: model=0x%llX plane=%d (status %d) heli=%d (status %d) class=%d (status %d)",
+                                          static_cast<unsigned long long>(model), plane, static_cast<int>(rp), heli,
+                                          static_cast<int>(rh), cls, static_cast<int>(rc));
+                            log(VISE_LOG_INFO, buf);
                         }
                     }
                     seat = air ? vctx::Seat::Pilot : vctx::Seat::Driver;
@@ -838,6 +853,7 @@ void input_thread() {
     bool pad_on = false;
     int sdl_probe = 0, phys_scan = 0, reload_ticks = 0;
     bool physical = false, via_sdl = false, via_xinput = false, clipped = false, last_game_menu = false, last_vise_menu = false;
+    const char* last_why = "";
     vise_mnk::VirtualGamepad last_pad{};
     {
         wchar_t sys[MAX_PATH];
@@ -936,6 +952,19 @@ void input_thread() {
         g->focused = focused;
         g->game_wnd = on ? GetForegroundWindow() : nullptr;
         g->active = on;
+        {
+            const char* why = on ? "active"
+                              : !b ? "off: no usable vise-ctx.ini"
+                              : !b->enabled ? "off: Enabled = 0"
+                              : !focused ? "off: game window not focused"
+                              : vise_menu ? "off: VISE menu open"
+                              : game_menu ? "off: game map / menu / pause"
+                                          : "off: no output to the game yet";
+            if (why != last_why) {
+                log(VISE_LOG_DEBUG, std::string("state: ") + why);
+                last_why = why;
+            }
+        }
         // Stick look: park the pointer in the middle of the game so it can't wander off
         // or click other windows; raw mouse movement still reaches the stick.
         const bool want_clip = on && b->mouse_look == vctx::MouseLook::Stick;
