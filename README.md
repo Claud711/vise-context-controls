@@ -17,7 +17,7 @@ A [VISE](https://github.com/letilav0/VISE) plugin that gives GTA VI (Xbox build 
 Because this is a plugin, it **does not need a recompiled exe**. It works with any runner that VISE supports (cnf larp, larpcity, Gimzzy, dilih and others), as long as the game build is 1.0.2.1.
 
 > [!WARNING]
-> **Status: 0.4.0, experimental.** Tested in-game on stock cnf larp (67a25de) with VISE 0.3.1. Working features include using keyboard, mouse and a real controller together, context switching (on foot, aiming, driving, flying planes and helicopters), `Keys = layers` on top of the runner's own mouse and keyboard, mouse wheel zoom while aiming, `AdsSensitivity` on the runner's 1:1 aim, `VehicleCamera = auto`, stepping aside for the weapon wheel, doing bike wheelies (Shift), and standing aside on the game's map. Handing held keys over when getting in or out of a vehicle and the fix for unreliable waypoint clicks on the map are new in 0.4.0 and have not been tested in-game yet. Please report what works and what doesn't in the issues.
+> **Status: 0.4.0, experimental.** Tested in-game on stock cnf larp (67a25de) with VISE 0.3.1. Working features include using keyboard, mouse and a real controller together, context switching (on foot, aiming, driving, flying planes and helicopters), handing held keys over when getting in or out of a vehicle, `Keys = layers` on top of the runner's own mouse and keyboard, mouse wheel zoom while aiming, `AdsSensitivity` on the runner's 1:1 aim, `VehicleCamera = auto`, stepping aside for the weapon wheel, doing bike wheelies (Shift), standing aside on the game's map, and the fix for unreliable waypoint clicks on the map. Please report what works and what doesn't in the issues.
 
 ## Contents
 
