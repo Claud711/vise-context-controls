@@ -1,0 +1,123 @@
+# vise-ctx: contextual mouse & keyboard controls for GTA VI (VISE plugin)
+
+A [VISE](https://github.com/letilav0/VISE) plugin that gives GTA VI (Xbox build **1.0.2.1** on a
+larp-based PC runner) **GTA V-style keyboard and mouse controls with context layers**: keys that
+change job depending on what you are doing.
+
+| Layer | When | Example (default file) |
+|---|---|---|
+| base | always | WASD move, Space jump, F enter vehicle, R melee/reload, Q cover, Tab weapon wheel, T phone, M map |
+| `[Aiming]` | on foot, aim key (LT) held | mouse wheel = scope zoom |
+| `[Driving]` | driver's seat of a car, boat or bike | W gas, S brake/reverse, left mouse drive-by, Shift lean forward |
+| `[Flying]` | pilot's seat of a plane or helicopter | W/S throttle, A/D yaw, numpad 8/5 pitch, 4/6 roll, G landing gear |
+| `[Unarmed]` | on foot, no weapon in hand | left mouse = punch |
+
+Keys a layer doesn't mention keep their normal job. A key held while the context changes does
+nothing until you let go, so you never get a stuck or surprise press when you get in or out of a
+car.
+
+Because it is a plugin, it **does not need a recompiled exe**: it works with any runner VISE
+supports (cnf larp, larpcity, Gimzzy, dilih and the others), as long as the game is 1.0.2.1.
+
+> **Status: 0.1.0, experimental.** It builds and its unit tests pass, but it has **not been
+> tested in game yet**. Please report what works and what doesn't in the issues.
+
+## How it works
+
+- **Context:** every frame it asks the game, through VISE's verified natives, where the player is.
+  It checks whether the player is in a vehicle and in the driver's seat, whether that vehicle is a
+  plane or helicopter, and whether the player is armed. It reads no memory offsets.
+- **Input:** it takes the keys and mouse buttons your file binds away from the runner, using
+  low-level hooks and only while the game window has focus, so the runner's own keyboard mapping
+  never sees them. Unbound keys (F10, F4, Alt+Tab…) pass through untouched.
+- **Output:** it drives VISE's virtual controller (the SDL3 and XInput bridges of VISE's
+  `vise-mnk`).
+- **Mouse movement stays the runner's** (`MouseLook = game`), so a runner's own mouse aim (cnf's
+  1:1 aim, for example) keeps working. `MouseLook = stick` turns the mouse into the right stick
+  instead, for runners without mouse aim.
+- **Hand-over:** it stands down while the VISE menu is open, when the game loses focus and (with
+  `YieldToPad = 1`) while a physical controller is connected.
+
+## Install
+
+1. Install VISE into your runner's `bin` folder (its `Install-VISE.cmd`, see the VISE README).
+2. Move `plugins\vise-mnk.asi` to `plugins\.disabled\`: VISE's own keyboard plugin would drive the
+   same virtual controller.
+3. Copy `vise-ctx.asi` into `plugins\`.
+4. Start the game once. It writes `plugins\vise-ctx.ini` with the default GTA V-style layout.
+   Edit it to taste; it reloads by itself when saved.
+5. Check `vise.log` next to the exe for `[vise-ctx]` lines (`loaded vise-ctx.ini: layers …`).
+
+### Runner notes
+
+- **cnf larp and its forks:** keep your `bindings.ini`, so the runner keeps its 1:1 mouse aim. The
+  plugin takes the bound keys away from it, so there's no double input. Without a `bindings.ini`
+  the runner has no mouse aim of its own; set `MouseLook = stick`. The runner's built-in keyboard
+  table switches itself off once a controller (the plugin's virtual one) is used.
+- **Other runners:** if a runner still reacts to keys you bound, tell us which one in the issues.
+
+## The file (`plugins/vise-ctx.ini`)
+
+It uses the same format as larp's `bindings.ini`, so you can paste yours in. Lines that only the
+larp exe uses (`NativeAim`, `AimSensitivity`, `MenuMouse`, `Prompts`, `VehicleCamera`) are
+accepted and ignored.
+
+```ini
+Control = Key, Key        # several keys: commas
+B = H | long              # | tap, | long (held at least LongPressMs), | toggle
+[Driving]                 # [Aiming] [Driving] [Flying] [Unarmed]
+RT = W
+```
+
+- **Controls:** `A B X Y LB RB LS RS Menu View DpadUp DpadDown DpadLeft DpadRight LT RT
+  MoveUp MoveDown MoveLeft MoveRight LookUp LookDown LookLeft LookRight`, plus `Sprint`.
+- **Keys:**
+  - letters and digits
+  - `Space Enter Shift Ctrl Alt Tab Esc Backspace Up Down Left Right`
+  - `F1`–`F24`, `Num0`–`Num9`, `PgUp PgDn Home End Insert Delete` and punctuation names
+  - `Mouse1` (left), `Mouse2` (right), `Mouse3` (wheel click), `Mouse4`/`Mouse5` (side buttons)
+  - `WheelUp WheelDown WheelLeft WheelRight`
+  - Windows key codes like `0x68`
+- **Settings:**
+
+  | Setting | Values | Default |
+  |---|---|---|
+  | `MouseLook` | `game` / `stick` | `game` |
+  | `YieldToPad` | `1` / `0` | `1` |
+  | `Sensitivity`, `AdsSensitivity`, `InvertY` | numbers / `0`/`1`, stick look only | |
+  | `SprintMode` | `click` / `hold` / `tap` / `holda` | `click` |
+  | `LongPressMs` | 100–3000 | `600` |
+  | `Enabled` | `1` / `0` | `1` |
+
+  `Sensitivity` can also go inside a layer.
+
+## Not (yet) possible from a plugin
+
+- **On-screen prompt icons:** prompts keep showing Xbox buttons. Keyboard key icons on prompts
+  need runner support (some larp builds have it).
+- **Aim key detection:** "aiming" means the key bound to LT is held, not the game's own aim
+  state.
+
+## Build
+
+You need Visual Studio 2022 or 2026 (C++ workload) and CMake ≥ 3.24.
+
+```
+git clone https://github.com/letilav0/VISE third_party/VISE
+cmake -S . -B build -A x64
+cmake --build build --config Release
+ctest --test-dir build -C Release
+```
+
+The output is `build/Release/vise-ctx.asi`. It is self-contained: it needs no VC++ runtime.
+
+## Licence and credits
+
+GPL-3.0-or-later (see `LICENSE`).
+
+- **Bindings format, layer rules, sprint and key modes:** follow the mouse-and-keyboard code of
+  the VIctory larp build, which is cnf larp-based (GPL-3.0).
+- **Key modes:** after larp-dilih's `controls.ini` (GPL-3.0).
+- **Context detection:** uses natives catalogued by VISE.
+- **Virtual controller bridges:** VISE's `vise-mnk` (MIT), used from the VISE checkout at build
+  time.

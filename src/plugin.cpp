@@ -1,0 +1,510 @@
+// vise-ctx: contextual mouse & keyboard controls for GTA VI (1.0.2.1) as a VISE plugin.
+//
+// - Reads plugins/vise-ctx.ini (the larp bindings.ini format: base lines, then [Aiming],
+//   [Driving], [Flying], [Unarmed] layers).
+// - Asks the game each frame where the player is (natives on the script thread).
+// - Takes the keys and mouse buttons the file binds away from the runner (low-level hooks,
+//   only while the game window has focus), so the runner's own keyboard mapping never sees
+//   them, and drives VISE's virtual controller (SDL3 + XInput bridges of vise-mnk) instead.
+// - Mouse movement stays the runner's (MouseLook = game), so a runner's own mouse aim keeps
+//   working; MouseLook = stick turns it into the right stick instead.
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "ctx_core.hpp"
+
+#include <vise.hpp>
+
+#include "sdl3_bridge.hpp"   // vise-mnk (MIT)
+#include "xinput_bridge.hpp" // vise-mnk (MIT)
+
+#include <Windows.h>
+
+#include <atomic>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <mutex>
+#include <sstream>
+#include <string>
+#include <thread>
+
+namespace {
+
+constexpr std::string_view kName = "vise-ctx";
+constexpr std::string_view kVersion = "0.1.0";
+constexpr std::string_view kAuthor = "Claud711";
+
+// Natives used (GTA VI 1.0.2.1, signatures as VISE documents them).
+constexpr std::uint64_t PLAYER_PED_ID = 0x6471F11FF69D8A77ULL;                 // ->h
+constexpr std::uint64_t IS_PED_SITTING_IN_ANY_VEHICLE = 0x124601077D955A79ULL; // h->b
+constexpr std::uint64_t GET_VEHICLE_PED_IS_USING = 0xE5D157829F6B52FEULL;      // h,b->h
+constexpr std::uint64_t GET_PED_IN_VEHICLE_SEAT = 0x8F49AC9944BF22DDULL;       // h,i32->h
+constexpr std::uint64_t GET_ENTITY_MODEL = 0x6DEF2C9A2589560CULL;              // h->u64
+constexpr std::uint64_t IS_THIS_MODEL_A_PLANE = 0x535078529427C5E3ULL;         // u64->b
+constexpr std::uint64_t IS_THIS_MODEL_A_HELI = 0xB9874E62FB539C94ULL;          // u64->b
+constexpr std::uint64_t IS_PED_ARMED = 0xF5C1568E3496F097ULL;                  // h,i32->b
+
+const char* kDefaultIni = R"(# vise-ctx - contextual mouse & keyboard controls (VISE plugin)
+# Same format as larp's bindings.ini. Edit while the game is closed (or save: it reloads by itself).
+# Several keys for one button: commas. The first key is the one you'd show on prompts.
+# Keys: A-Z, 0-9, Space, Enter, Shift, Ctrl, Alt, Tab, Esc, Backspace, Up/Down/Left/Right,
+# F1-F24, Num0-Num9, Mouse1 (left) Mouse2 (right) Mouse3 (wheel click) Mouse4/Mouse5 (side),
+# WheelUp/WheelDown/WheelLeft/WheelRight, or Windows key codes such as 0x68.
+# "Control = keys | tap", "| long" (held at least LongPressMs) or "| toggle" change how a key presses.
+
+# Mouse movement: game = the runner keeps it (its own mouse aim), stick = the right stick.
+MouseLook = game
+# Stand down while a physical controller is connected.
+YieldToPad = 1
+# Stick look only (MouseLook = stick): speed, and multiplier while aiming (LT held).
+Sensitivity = 0.135
+AdsSensitivity = 0.6
+InvertY = 0
+# Sprint: click (left stick clicked as you start moving), hold, tap (A tapped, GTA V) or holda.
+Sprint = Shift
+SprintMode = click
+
+MoveUp = W
+MoveDown = S
+MoveLeft = A
+MoveRight = D
+RT = Mouse1
+LT = Mouse2
+A = Space, Enter
+B = Ctrl, H, Backspace
+X = R
+Y = F
+LB = Tab
+RB = Q
+LS = E
+RS = C, Mouse3
+Menu = Esc, P
+View = M, V
+DpadUp = T, Up
+DpadDown = Z, Down
+DpadLeft = Mouse4, Left
+DpadRight = Mouse5, G, Right
+
+[Aiming]
+# On foot with the aim key (LT) held: wheel = scope zoom.
+DpadUp = WheelUp
+DpadDown = WheelDown
+
+[Driving]
+# Driver's seat of a car, boat or bike.
+RT = W
+LT = S
+RB = Mouse1
+LB = Mouse2
+MoveUp = Shift
+
+[Flying]
+# Pilot's seat: W/S throttle, A/D yaw, numpad 8/5 pitch, 4/6 roll, G landing gear.
+RT = W
+LT = S
+X = A
+B = D
+MoveUp = Num8
+MoveDown = Num5
+MoveLeft = Num4
+MoveRight = Num6
+LS = G
+RB = Mouse1
+LB = Mouse2
+)";
+
+struct Runtime {
+    const vise_host_api_v1* host = nullptr;
+    vise_handle_t tick{};
+    std::filesystem::path ini;
+
+    std::mutex bindings_mutex;
+    std::shared_ptr<const vctx::Bindings> bindings;
+    std::filesystem::file_time_type ini_time{};
+
+    // From the script thread.
+    std::atomic<int> seat{0};      // vctx::Seat
+    std::atomic<int> unarmed{-1};  // -1 unknown, 0 armed, 1 unarmed
+    std::atomic<bool> want_seat{false}, want_weapon{false};
+
+    // Input state from the hooks.
+    std::atomic<bool> active{false};
+    std::array<std::atomic<bool>, 256> down{};
+    std::array<std::atomic<bool>, 256> swallowed_down{};
+    std::mutex wheel_mutex;
+    vctx::WheelQueue wheel, tilt;
+    std::atomic<long> raw_dx{0}, raw_dy{0};
+
+    vise_mnk::XInputVirtualBridge xinput;
+    vise_mnk::Sdl3VirtualBridge sdl;
+
+    HANDLE stop = nullptr;
+    std::thread thread;
+    std::atomic<DWORD> thread_id{0};
+};
+
+std::unique_ptr<Runtime> g;
+
+void log(vise_log_level_t level, const std::string& msg) {
+    if (g && g->host) vise::Host(g->host).log(level, std::string("[vise-ctx] ") + msg);
+}
+
+std::filesystem::path module_dir() {
+    HMODULE self = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       reinterpret_cast<LPCWSTR>(&module_dir), &self);
+    wchar_t buf[MAX_PATH]{};
+    GetModuleFileNameW(self, buf, MAX_PATH);
+    return std::filesystem::path(buf).parent_path();
+}
+
+std::shared_ptr<const vctx::Bindings> current_bindings() {
+    std::lock_guard lock(g->bindings_mutex);
+    return g->bindings;
+}
+
+// (Re)reads the ini; writes the default one if there is none.
+void load_bindings(bool first) {
+    std::error_code ec;
+    if (!std::filesystem::exists(g->ini, ec)) {
+        std::ofstream(g->ini, std::ios::binary) << kDefaultIni;
+        log(VISE_LOG_INFO, "wrote the default " + g->ini.filename().string());
+    }
+    const auto t = std::filesystem::last_write_time(g->ini, ec);
+    if (!first && !ec && t == g->ini_time) return;
+    g->ini_time = t;
+    std::ifstream f(g->ini, std::ios::binary);
+    std::stringstream ss;
+    ss << f.rdbuf();
+    auto r = vctx::parse(ss.str());
+    if (!r.bindings) {
+        log(VISE_LOG_ERROR, g->ini.filename().string() + " not used, " + r.error +
+                                (first ? " (controls off until fixed)" : " (keeping the previous bindings)"));
+        return;
+    }
+    auto b = std::make_shared<const vctx::Bindings>(std::move(*r.bindings));
+    g->want_seat = !b->layers[1].empty() || !b->layers[2].empty();
+    g->want_weapon = !b->layers[3].empty();
+    {
+        std::lock_guard lock(g->bindings_mutex);
+        g->bindings = b;
+    }
+    std::string msg = std::string(first ? "loaded " : "reloaded ") + g->ini.filename().string() + ": layers";
+    for (std::size_t i = 0; i < 4; ++i)
+        if (!b->layers[i].empty()) msg += std::string(" [") + vctx::kLayers[i] + "]";
+    msg += b->mouse_look == vctx::MouseLook::Game ? ", mouse movement left to the game" : ", mouse = right stick";
+    log(VISE_LOG_INFO, msg);
+    for (const auto& line : r.ignored) log(VISE_LOG_DEBUG, "ignored (larp exe setting): " + line);
+}
+
+// --- Script thread: where the player is ------------------------------------------------
+
+vise::NativeHandle call_handle(vise::Host h, std::uint64_t hash, vise::NativeCall& c) {
+    if (h.invoke_native(hash, c) != VISE_OK) return {};
+    return c.return_handle();
+}
+
+void VISE_CALL on_tick(void*, double) {
+    if (!g) return;
+    const vise::Host h(g->host);
+    if (!g->want_seat && !g->want_weapon) return;
+    vise::NativeCall c;
+    const vise::NativeHandle ped = call_handle(h, PLAYER_PED_ID, c);
+    if (!ped.valid()) { g->seat = 0; g->unarmed = -1; return; }
+
+    vctx::Seat seat = vctx::Seat::None;
+    if (g->want_seat) {
+        c.reset(); c.push_handle(ped);
+        const bool sitting = h.invoke_native(IS_PED_SITTING_IN_ANY_VEHICLE, c) == VISE_OK && c.return_bool();
+        if (sitting) {
+            c.reset(); c.push_handle(ped); c.push_bool(false);
+            const vise::NativeHandle veh = call_handle(h, GET_VEHICLE_PED_IS_USING, c);
+            if (veh.valid()) {
+                c.reset(); c.push_handle(veh); c.push_i32(-1);
+                const vise::NativeHandle driver = call_handle(h, GET_PED_IN_VEHICLE_SEAT, c);
+                if (driver.lo == ped.lo && driver.hi == ped.hi) {
+                    c.reset(); c.push_handle(veh);
+                    const std::uint64_t model = h.invoke_native(GET_ENTITY_MODEL, c) == VISE_OK ? c.return_u64() : 0;
+                    bool air = false;
+                    if (model != 0) {
+                        c.reset(); c.push_u64(model);
+                        air = h.invoke_native(IS_THIS_MODEL_A_PLANE, c) == VISE_OK && c.return_bool();
+                        if (!air) {
+                            c.reset(); c.push_u64(model);
+                            air = h.invoke_native(IS_THIS_MODEL_A_HELI, c) == VISE_OK && c.return_bool();
+                        }
+                    }
+                    seat = air ? vctx::Seat::Pilot : vctx::Seat::Driver;
+                }
+            }
+        }
+    }
+    const int seat_i = static_cast<int>(seat);
+    if (g->seat.exchange(seat_i) != seat_i)
+        log(VISE_LOG_DEBUG, seat == vctx::Seat::Pilot ? "seat: pilot" : seat == vctx::Seat::Driver ? "seat: driver" : "seat: none");
+
+    if (g->want_weapon && seat == vctx::Seat::None) {
+        c.reset(); c.push_handle(ped); c.push_i32(7); // melee | explosives | guns
+        if (h.invoke_native(IS_PED_ARMED, c) == VISE_OK) g->unarmed = c.return_bool() ? 0 : 1;
+        else g->unarmed = -1;
+    } else {
+        g->unarmed = -1;
+    }
+}
+
+// --- Input thread: hooks, pad ------------------------------------------------------------
+
+bool game_focused() {
+    const HWND fg = GetForegroundWindow();
+    DWORD pid = 0;
+    if (fg) GetWindowThreadProcessId(fg, &pid);
+    return fg && pid == GetCurrentProcessId();
+}
+
+// Shift/Ctrl/Alt arrive by side; bindings may name either side's generic key.
+std::uint8_t generic_of(DWORD vk) {
+    switch (vk) {
+    case VK_LSHIFT: case VK_RSHIFT: return VK_SHIFT;
+    case VK_LCONTROL: case VK_RCONTROL: return VK_CONTROL;
+    case VK_LMENU: case VK_RMENU: return VK_MENU;
+    default: return 0;
+    }
+}
+
+// Marks vk down/up; returns whether the event is taken from the runner.
+bool note(std::uint8_t vk, std::uint8_t generic, bool is_down) {
+    auto b = current_bindings();
+    g->down[vk] = is_down;
+    if (generic == VK_SHIFT) g->down[VK_SHIFT] = g->down[VK_LSHIFT] || g->down[VK_RSHIFT];
+    if (generic == VK_CONTROL) g->down[VK_CONTROL] = g->down[VK_LCONTROL] || g->down[VK_RCONTROL];
+    if (generic == VK_MENU) g->down[VK_MENU] = g->down[VK_LMENU] || g->down[VK_RMENU];
+    const bool bound = b && (b->bound[vk] || (generic && b->bound[generic]));
+    if (is_down) {
+        const bool take = bound && g->active;
+        if (take) g->swallowed_down[vk] = true;
+        return take;
+    }
+    // An up is taken only if its down was, so the runner never sees a key stuck.
+    return g->swallowed_down[vk].exchange(false);
+}
+
+LRESULT CALLBACK keyboard_hook(int code, WPARAM wparam, LPARAM lparam) {
+    if (code == HC_ACTION && g) {
+        const auto* k = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lparam);
+        const bool is_down = wparam == WM_KEYDOWN || wparam == WM_SYSKEYDOWN;
+        if (k->vkCode < 256 && note(static_cast<std::uint8_t>(k->vkCode), generic_of(k->vkCode), is_down)) return 1;
+    }
+    return CallNextHookEx(nullptr, code, wparam, lparam);
+}
+
+LRESULT CALLBACK mouse_hook(int code, WPARAM wparam, LPARAM lparam) {
+    if (code == HC_ACTION && g) {
+        const auto* m = reinterpret_cast<const MSLLHOOKSTRUCT*>(lparam);
+        std::uint8_t vk = 0;
+        bool is_down = false;
+        switch (wparam) {
+        case WM_LBUTTONDOWN: vk = 1; is_down = true; break;
+        case WM_LBUTTONUP: vk = 1; break;
+        case WM_RBUTTONDOWN: vk = 2; is_down = true; break;
+        case WM_RBUTTONUP: vk = 2; break;
+        case WM_MBUTTONDOWN: vk = 4; is_down = true; break;
+        case WM_MBUTTONUP: vk = 4; break;
+        case WM_XBUTTONDOWN: vk = HIWORD(m->mouseData) == XBUTTON1 ? 5 : 6; is_down = true; break;
+        case WM_XBUTTONUP: vk = HIWORD(m->mouseData) == XBUTTON1 ? 5 : 6; break;
+        case WM_MOUSEWHEEL:
+        case WM_MOUSEHWHEEL: {
+            const int delta = static_cast<short>(HIWORD(m->mouseData));
+            const bool vertical = wparam == WM_MOUSEWHEEL;
+            const std::uint8_t pos = vertical ? vctx::kWheelUp : vctx::kWheelRight;
+            const std::uint8_t neg = vertical ? vctx::kWheelDown : vctx::kWheelLeft;
+            auto b = current_bindings();
+            const bool bound = b && (b->bound[pos] || b->bound[neg]);
+            if (bound && g->active) {
+                std::lock_guard lock(g->wheel_mutex);
+                (vertical ? g->wheel : g->tilt).scroll(delta, pos, neg);
+                return 1;
+            }
+            break;
+        }
+        default: break;
+        }
+        if (vk && note(vk, 0, is_down)) return 1;
+    }
+    return CallNextHookEx(nullptr, code, wparam, lparam);
+}
+
+LRESULT CALLBACK raw_wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
+    if (msg == WM_INPUT && g) {
+        RAWINPUT ri{};
+        UINT size = sizeof(ri);
+        if (GetRawInputData(reinterpret_cast<HRAWINPUT>(lparam), RID_INPUT, &ri, &size, sizeof(RAWINPUTHEADER)) != UINT(-1) &&
+            ri.header.dwType == RIM_TYPEMOUSE && !(ri.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE)) {
+            g->raw_dx += ri.data.mouse.lLastX;
+            g->raw_dy += ri.data.mouse.lLastY;
+        }
+    }
+    return DefWindowProcW(hwnd, msg, wparam, lparam);
+}
+
+void input_thread() {
+    g->thread_id = GetCurrentThreadId();
+    const HINSTANCE inst = GetModuleHandleW(nullptr);
+    HHOOK kb = SetWindowsHookExW(WH_KEYBOARD_LL, keyboard_hook, inst, 0);
+    HHOOK ms = SetWindowsHookExW(WH_MOUSE_LL, mouse_hook, inst, 0);
+    log(kb && ms ? VISE_LOG_INFO : VISE_LOG_ERROR, kb && ms ? "keyboard and mouse hooks in place" : "could not place the input hooks");
+
+    HWND raw_wnd = nullptr;
+    bool raw_registered = false;
+    WNDCLASSEXW wc{sizeof(wc)};
+    wc.lpfnWndProc = raw_wnd_proc;
+    wc.hInstance = inst;
+    wc.lpszClassName = L"vise-ctx-raw";
+    RegisterClassExW(&wc);
+
+    vctx::Engine engine;
+    bool pad_on = false;
+    int sdl_probe = 0, phys_scan = 0, reload_ticks = 0;
+    bool physical = false;
+    vctx::Context last_ctx = vctx::Context::Base;
+    using clock = std::chrono::steady_clock;
+    const auto start = clock::now();
+    auto last = start;
+
+    for (;;) {
+        if (MsgWaitForMultipleObjects(1, &g->stop, FALSE, 8, QS_ALLINPUT) == WAIT_OBJECT_0) break;
+        MSG msg;
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessageW(&msg); }
+        const auto now = clock::now();
+        if (now - last < std::chrono::milliseconds(7)) continue;
+        const float elapsed = std::chrono::duration<float>(now - last).count();
+        last = now;
+        const auto now_ms = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(now - start).count());
+
+        if (++reload_ticks >= 125) { reload_ticks = 0; load_bindings(false); }
+        auto b = current_bindings();
+
+        // Bridges: SDL3 once the runner has started its gamepads, XInput through VISE's proxy.
+        if (!g->sdl.available() && --sdl_probe <= 0) {
+            sdl_probe = 25;
+            if (g->sdl.try_attach()) log(VISE_LOG_INFO, "SDL3 virtual controller attached");
+        }
+        if (!g->xinput.available()) g->xinput.attach();
+        if (--phys_scan <= 0) {
+            phys_scan = 12;
+            physical = g->xinput.has_physical_pad(0) || (g->sdl.available() && g->sdl.has_physical_pad());
+        }
+
+        // Stick look needs raw mouse; only registered in that mode (it would take the runner's otherwise).
+        const bool want_raw = b && b->mouse_look == vctx::MouseLook::Stick;
+        if (want_raw && !raw_registered) {
+            if (!raw_wnd) raw_wnd = CreateWindowExW(0, wc.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, inst, nullptr);
+            RAWINPUTDEVICE rid{0x01, 0x02, RIDEV_INPUTSINK, raw_wnd};
+            raw_registered = raw_wnd && RegisterRawInputDevices(&rid, 1, sizeof(rid));
+        }
+
+        const bool menu = g->xinput.suppress_mask() != 0; // VISE menu open
+        const bool on = b && b->enabled && game_focused() && !menu && !(b->yield_to_pad && physical);
+        g->active = on;
+        if (!on) {
+            engine.reset();
+            { std::lock_guard lock(g->wheel_mutex); g->wheel.clear(); g->tilt.clear(); }
+            g->raw_dx = 0; g->raw_dy = 0;
+            if (pad_on) {
+                g->xinput.set_virtual_pad(nullptr, false);
+                g->sdl.set_virtual_pad(nullptr, false);
+                pad_on = false;
+            }
+            continue;
+        }
+
+        std::optional<std::uint8_t> wheel_key, tilt_key;
+        {
+            std::lock_guard lock(g->wheel_mutex);
+            wheel_key = g->wheel.poll(now_ms);
+            tilt_key = g->tilt.poll(now_ms);
+        }
+        vctx::StepInput in;
+        in.now_ms = now_ms;
+        in.elapsed_s = elapsed;
+        in.held = [&](std::uint8_t vk) {
+            if (vk == vctx::kWheelUp || vk == vctx::kWheelDown) return wheel_key == vk;
+            if (vk == vctx::kWheelLeft || vk == vctx::kWheelRight) return tilt_key == vk;
+            return g->down[vk].load();
+        };
+        in.seat = static_cast<vctx::Seat>(g->seat.load());
+        const int ua = g->unarmed.load();
+        if (ua >= 0) in.unarmed = ua == 1;
+        in.mouse_dx = static_cast<float>(g->raw_dx.exchange(0));
+        in.mouse_dy = static_cast<float>(g->raw_dy.exchange(0));
+
+        const auto out = engine.step(*b, in);
+        if (out.ctx != last_ctx) {
+            log(VISE_LOG_DEBUG, std::string("context: ") + vctx::context_name(out.ctx));
+            last_ctx = out.ctx;
+        }
+        vise_mnk::VirtualGamepad pad{};
+        pad.wButtons = out.pad.buttons;
+        pad.bLeftTrigger = out.pad.lt;
+        pad.bRightTrigger = out.pad.rt;
+        pad.sThumbLX = out.pad.lx;
+        pad.sThumbLY = out.pad.ly;
+        pad.sThumbRX = out.pad.rx;
+        pad.sThumbRY = out.pad.ry;
+        if (g->xinput.available()) g->xinput.set_virtual_pad(&pad, true);
+        if (g->sdl.available()) g->sdl.set_virtual_pad(&pad, true);
+        pad_on = true;
+    }
+
+    g->active = false;
+    if (pad_on) {
+        g->xinput.set_virtual_pad(nullptr, false);
+        g->sdl.set_virtual_pad(nullptr, false);
+    }
+    if (kb) UnhookWindowsHookEx(kb);
+    if (ms) UnhookWindowsHookEx(ms);
+    if (raw_registered) {
+        RAWINPUTDEVICE rid{0x01, 0x02, RIDEV_REMOVE, nullptr};
+        RegisterRawInputDevices(&rid, 1, sizeof(rid));
+    }
+    if (raw_wnd) DestroyWindow(raw_wnd);
+    UnregisterClassW(wc.lpszClassName, inst);
+}
+
+} // namespace
+
+VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
+    if (!vise_host_compatible(host)) return VISE_ERR_ABI_MISMATCH;
+    if (!info || !host->log || !host->register_tick) return VISE_ERR_INVALID_ARG;
+    if (g) return VISE_ERR_ALREADY_REGISTERED;
+    try {
+        g = std::make_unique<Runtime>();
+        g->host = host;
+        g->ini = module_dir() / "vise-ctx.ini";
+        load_bindings(true);
+        if (GetModuleHandleW(L"vise-mnk.asi"))
+            log(VISE_LOG_WARN, "vise-mnk.asi is loaded too: both drive the virtual controller. Move vise-mnk.asi to plugins\\.disabled.");
+        const vise::Host h(host);
+        if (!h.has_natives()) log(VISE_LOG_WARN, "no natives on this host: the [Driving], [Flying] and [Unarmed] layers stay off");
+        else if (h.register_tick(&on_tick, nullptr, &g->tick) != VISE_OK) log(VISE_LOG_WARN, "no script tick: vehicle layers off");
+        g->stop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        g->thread = std::thread(input_thread);
+    } catch (...) {
+        g.reset();
+        return VISE_ERR_INTERNAL;
+    }
+    vise::fill_info(info, kName, kVersion, kAuthor);
+    log(VISE_LOG_INFO, std::string("v") + std::string(kVersion) + " up");
+    return VISE_OK;
+}
+
+VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host) {
+    if (!g || host != g->host) return;
+    if (vise_handle_valid(g->tick)) vise::Host(host).unregister_tick(g->tick);
+    if (g->stop) SetEvent(g->stop);
+    if (g->thread.joinable()) g->thread.join();
+    if (g->stop) CloseHandle(g->stop);
+    log(VISE_LOG_INFO, "shut down");
+    g.reset();
+}
