@@ -8,7 +8,7 @@ change job depending on what you are doing.
 |---|---|---|
 | base | always | WASD move, Space jump, F enter vehicle, R melee/reload, Q cover, Tab weapon wheel, T phone, M map |
 | `[Aiming]` | on foot, aim key (LT) held | mouse wheel = scope zoom |
-| `[Driving]` | driver's seat of a car, boat or bike | W gas, S brake/reverse, left mouse drive-by, Shift lean forward |
+| `[Driving]` | driver's seat of a car, boat or bike | W gas, S brake/reverse, left mouse drive-by, Shift lean back (wheelie on bikes) |
 | `[Flying]` | pilot's seat of a plane or helicopter | W/S throttle, A/D yaw, numpad 8/5 pitch, 4/6 roll, G landing gear |
 | `[Unarmed]` | on foot, no weapon in hand | left mouse = punch |
 
@@ -19,10 +19,11 @@ car.
 Because it is a plugin, it **does not need a recompiled exe**: it works with any runner VISE
 supports (cnf larp, larpcity, Gimzzy, dilih and the others), as long as the game is 1.0.2.1.
 
-> **Status: 0.3.0, experimental.** Tested in game on stock cnf larp (67a25de) with VISE 0.3.1:
-> the context switching (on foot, aiming, driving) works. `Keys = layers`, `AdsSensitivity` on
-> the runner's own aim and `VehicleCamera` are newer and not yet tested in game. Please report what works and
-> what doesn't in the issues.
+> **Status: 0.3.1, experimental.** Tested in game on stock cnf larp (67a25de) with VISE 0.3.1:
+> the context switching (on foot, aiming, driving), `Keys = layers` on top of the runner's own
+> mouse & keyboard, the aiming wheel, `AdsSensitivity` on the runner's 1:1 aim and
+> `VehicleCamera = auto` work. Standing aside on the map and the bike wheelie (Shift) are new in
+> 0.3.1 and not yet tested in game. Please report what works and what doesn't in the issues.
 
 ## How it works
 

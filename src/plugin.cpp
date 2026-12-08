@@ -118,7 +118,7 @@ RT = W
 LT = S
 RB = Mouse1
 LB = Mouse2
-MoveUp = Shift
+MoveDown = Shift
 
 [Flying]
 # Pilot's seat: W/S throttle, A/D yaw, numpad 8/5 pitch, 4/6 roll, G landing gear.
