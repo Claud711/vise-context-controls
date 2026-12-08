@@ -9,7 +9,7 @@ change job depending on what you are doing.
 | base | always | WASD move, Space jump, F enter vehicle, R melee/reload, Q cover, Tab weapon wheel, T phone, M map |
 | `[Aiming]` | on foot, aim key (LT) held | mouse wheel = scope zoom |
 | `[Driving]` | driver's seat of a car, boat or bike | W gas, S brake/reverse, left mouse drive-by, Shift lean back (wheelie on bikes) |
-| `[Flying]` | pilot's seat of a plane or helicopter | W/S throttle, A/D yaw, numpad 8/5 pitch, 4/6 roll, G landing gear |
+| `[Flying]` | pilot's seat of a plane or helicopter | W/S throttle, A/D roll, numpad 8/5 pitch, 4/6 yaw, G landing gear |
 | `[Unarmed]` | on foot, no weapon in hand | left mouse = punch |
 
 Keys a layer doesn't mention keep their normal job. A key held while the context changes does
