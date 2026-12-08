@@ -153,6 +153,10 @@ struct Runtime {
     std::atomic<int> ctx{0}; // vctx::Context of the last step
     std::atomic<bool> in_vehicle{false}; // any seat (the vehicle camera)
     std::atomic<HWND> game_wnd{nullptr}; // the game's foreground window while active
+    // Its picture (client area) on screen, real pixels, kept by the input thread for the hooks.
+    std::atomic<long> game_l{0}, game_t{0}, game_r{0}, game_b{0};
+    std::thread hook_thread;
+    std::atomic<DWORD> hook_tid{0};
     // Stick look hides the pointer: the game window's WM_SETCURSOR is answered with no cursor.
     std::atomic<bool> hide_cursor{false};
     HWND cursor_wnd = nullptr;
@@ -310,14 +314,8 @@ void VISE_CALL on_tick(void*, double) {
 
 // The pointer is over the game's picture (its client area): clicks elsewhere are never taken.
 bool over_game(POINT pt) {
-    const HWND w = g->game_wnd.load();
-    if (!w) return false;
-    RECT r{};
-    if (!GetClientRect(w, &r)) return false;
-    POINT tl{r.left, r.top}, br{r.right, r.bottom};
-    ClientToScreen(w, &tl);
-    ClientToScreen(w, &br);
-    return pt.x >= tl.x && pt.x < br.x && pt.y >= tl.y && pt.y < br.y;
+    if (!g->game_wnd.load()) return false;
+    return pt.x >= g->game_l.load() && pt.x < g->game_r.load() && pt.y >= g->game_t.load() && pt.y < g->game_b.load();
 }
 
 LRESULT CALLBACK cursor_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
@@ -596,7 +594,8 @@ std::uint8_t generic_of(DWORD vk) {
 }
 
 // Marks vk down/up; returns whether the event is taken from the runner.
-bool note(std::uint8_t vk, std::uint8_t generic, bool is_down) {
+// Records a key's state (always: contexts read it) and says whether to take it from the runner.
+bool note(std::uint8_t vk, std::uint8_t generic, bool is_down, bool may_take = true) {
     auto b = current_bindings();
     g->down[vk] = is_down;
     if (generic == VK_SHIFT) g->down[VK_SHIFT] = g->down[VK_LSHIFT] || g->down[VK_RSHIFT];
@@ -604,7 +603,7 @@ bool note(std::uint8_t vk, std::uint8_t generic, bool is_down) {
     if (generic == VK_MENU) g->down[VK_MENU] = g->down[VK_LMENU] || g->down[VK_RMENU];
     const bool bound = b && (b->bound[vk] || (generic && b->bound[generic]));
     if (is_down) {
-        bool take = bound && g->active;
+        bool take = bound && g->active && may_take;
         // Keys = layers: only a key the current context's layer re-binds is taken.
         if (take && b->layers_only) {
             const auto c = static_cast<vctx::Context>(g->ctx.load());
@@ -674,8 +673,7 @@ LRESULT CALLBACK mouse_hook(int code, WPARAM wparam, LPARAM lparam) {
         }
         // A press outside the game's picture goes to whatever is there; its release then
         // passes too (note() only swallows a release whose press it swallowed).
-        if (vk && is_down && !over_game(m->pt)) vk = 0;
-        if (vk && note(vk, 0, is_down)) return 1;
+        if (vk && note(vk, 0, is_down, !is_down || over_game(m->pt))) return 1;
     }
     return CallNextHookEx(nullptr, code, wparam, lparam);
 }
@@ -693,6 +691,21 @@ LRESULT CALLBACK raw_wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
     return DefWindowProcW(hwnd, msg, wparam, lparam);
 }
 
+// The keyboard and mouse hooks get a thread that does nothing else: Windows quietly removes a
+// low-level hook whose thread is ever slow to answer, and the input thread waits on SDL at times.
+void hook_thread() {
+    MSG msg;
+    PeekMessageW(&msg, nullptr, 0, 0, PM_NOREMOVE); // the queue, for WM_QUIT
+    g->hook_tid = GetCurrentThreadId();
+    const HINSTANCE inst = GetModuleHandleW(nullptr);
+    HHOOK kb = SetWindowsHookExW(WH_KEYBOARD_LL, keyboard_hook, inst, 0);
+    HHOOK ms = SetWindowsHookExW(WH_MOUSE_LL, mouse_hook, inst, 0);
+    log(kb && ms ? VISE_LOG_INFO : VISE_LOG_ERROR, kb && ms ? "keyboard and mouse hooks in place" : "could not place the input hooks");
+    while (GetMessageW(&msg, nullptr, 0, 0) > 0) DispatchMessageW(&msg);
+    if (kb) UnhookWindowsHookEx(kb);
+    if (ms) UnhookWindowsHookEx(ms);
+}
+
 void input_thread() {
     g->thread_id = GetCurrentThreadId();
     // Real pixels on this thread (the hooks run here): the hooks' pointer positions, the game
@@ -701,9 +714,6 @@ void input_thread() {
     if (auto set = reinterpret_cast<SetDpiCtx>(GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetThreadDpiAwarenessContext")))
         set(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     const HINSTANCE inst = GetModuleHandleW(nullptr);
-    HHOOK kb = SetWindowsHookExW(WH_KEYBOARD_LL, keyboard_hook, inst, 0);
-    HHOOK ms = SetWindowsHookExW(WH_MOUSE_LL, mouse_hook, inst, 0);
-    log(kb && ms ? VISE_LOG_INFO : VISE_LOG_ERROR, kb && ms ? "keyboard and mouse hooks in place" : "could not place the input hooks");
 
     HWND raw_wnd = nullptr;
     bool raw_registered = false;
@@ -786,7 +796,19 @@ void input_thread() {
         const bool menu = g->xinput.suppress_mask() != 0; // VISE menu open
         // Keys are only taken while there is somewhere to send them.
         const bool on = b && b->enabled && game_focused() && !menu && (use_sdl || use_xinput);
-        g->game_wnd = on ? GetForegroundWindow() : nullptr;
+        if (on) {
+            const HWND w = GetForegroundWindow();
+            RECT r{};
+            if (GetClientRect(w, &r)) {
+                POINT tl{r.left, r.top}, br{r.right, r.bottom};
+                ClientToScreen(w, &tl);
+                ClientToScreen(w, &br);
+                g->game_l = tl.x; g->game_t = tl.y; g->game_r = br.x; g->game_b = br.y;
+            }
+            g->game_wnd = w;
+        } else {
+            g->game_wnd = nullptr;
+        }
         g->active = on;
         // Stick look: park the pointer in the middle of the game so it can't wander off
         // or click other windows; raw mouse movement still reaches the stick.
@@ -884,8 +906,6 @@ void input_thread() {
         g->xinput.set_virtual_pad(nullptr, false);
         g->sdl.set_virtual_pad(nullptr, false);
     }
-    if (kb) UnhookWindowsHookEx(kb);
-    if (ms) UnhookWindowsHookEx(ms);
     if (raw_registered) {
         RAWINPUTDEVICE rid{0x01, 0x02, RIDEV_REMOVE, nullptr};
         RegisterRawInputDevices(&rid, 1, sizeof(rid));
@@ -912,6 +932,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
         else if (h.register_tick(&on_tick, nullptr, &g->tick) != VISE_OK) log(VISE_LOG_WARN, "no script tick: vehicle layers off");
         g->stop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         g->thread = std::thread(input_thread);
+        g->hook_thread = std::thread(hook_thread);
         if (const char* why = cam_install()) log(VISE_LOG_WARN, std::string("VehicleCamera: not hooked: ") + why);
         else log(VISE_LOG_INFO, "VehicleCamera: auto-centre hooked (auto / off / on in vise-ctx.ini)");
         log(VISE_LOG_INFO, ads_hook_install() ? "AdsSensitivity: on for the runner's own mouse aim"
@@ -930,6 +951,9 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host) {
     if (vise_handle_valid(g->tick)) vise::Host(host).unregister_tick(g->tick);
     if (g->stop) SetEvent(g->stop);
     if (g->thread.joinable()) g->thread.join();
+    for (int i = 0; i < 100 && !g->hook_tid.load(); ++i) Sleep(10);
+    if (DWORD t = g->hook_tid.load()) PostThreadMessageW(t, WM_QUIT, 0, 0);
+    if (g->hook_thread.joinable()) g->hook_thread.join();
     ads_hook_remove();
     cam_remove();
     if (g->stop) CloseHandle(g->stop);
