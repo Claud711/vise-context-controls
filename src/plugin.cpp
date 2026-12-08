@@ -526,9 +526,34 @@ bool cam_write_rel(std::uint8_t* site, std::int32_t from, std::int32_t to) {
 
 // Only on the exact 1.0.2.1 code: the call there must still be the game's own (a runner that
 // already hooks it, such as larpcity's or the VIctory build, is left alone).
+// The game image: a runner maps it itself (it is not a loaded module), so it is found as VISE
+// finds it, by build 1.0.2.1's PE stamp and size, each header read safely.
+std::uint8_t* find_game_image() {
+    if (auto* m = reinterpret_cast<std::uint8_t*>(GetModuleHandleW(L"game_scarlett_master.exe"))) return m;
+    constexpr DWORD kStamp = 0x6AF783D4;
+    constexpr DWORD kSize = 184995840;
+    const HANDLE self = GetCurrentProcess();
+    MEMORY_BASIC_INFORMATION mbi{};
+    for (auto* at = static_cast<std::uint8_t*>(nullptr) + 0x10000;
+         VirtualQuery(at, &mbi, sizeof(mbi)) == sizeof(mbi);
+         at = static_cast<std::uint8_t*>(mbi.BaseAddress) + mbi.RegionSize) {
+        if (mbi.State != MEM_COMMIT || mbi.BaseAddress != mbi.AllocationBase || (mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS)))
+            continue;
+        IMAGE_DOS_HEADER dos{};
+        SIZE_T got = 0;
+        if (!ReadProcessMemory(self, mbi.BaseAddress, &dos, sizeof(dos), &got) || dos.e_magic != IMAGE_DOS_SIGNATURE) continue;
+        if (dos.e_lfanew <= 0 || dos.e_lfanew > 0x1000) continue;
+        IMAGE_NT_HEADERS64 nt{};
+        if (!ReadProcessMemory(self, static_cast<std::uint8_t*>(mbi.BaseAddress) + dos.e_lfanew, &nt, sizeof(nt), &got)) continue;
+        if (nt.Signature == IMAGE_NT_SIGNATURE && nt.FileHeader.TimeDateStamp == kStamp && nt.OptionalHeader.SizeOfImage == kSize)
+            return static_cast<std::uint8_t*>(mbi.BaseAddress);
+    }
+    return nullptr;
+}
+
 const char* cam_install() {
-    auto* base = reinterpret_cast<std::uint8_t*>(GetModuleHandleW(L"game_scarlett_master.exe"));
-    if (!base) return "the game image was not found";
+    auto* base = find_game_image();
+    if (!base) return "game build 1.0.2.1 was not found in memory";
     auto* site = base + kCamCallSite;
     if (site[0] != 0xE8) return "not game build 1.0.2.1, or the call is hooked by the runner already";
     std::int32_t rel = 0;
@@ -737,7 +762,10 @@ void input_thread() {
         // SDL runners (cnf larp and forks) list our virtual pad beside the real ones and join
         // them; only runners without SDL get the XInput proxy's slot 0 (real pad folded in).
         const bool use_sdl = g->sdl.available();
-        const bool use_xinput = !use_sdl && g->xinput.available();
+        // XInput only once SDL had time to start (cnf starts it a few seconds in), so an SDL
+        // runner never sees a passing XInput pad.
+        const bool sdl_grace = now - start < std::chrono::seconds(20);
+        const bool use_xinput = !use_sdl && !sdl_grace && g->xinput.available();
         if (use_sdl != via_sdl || use_xinput != via_xinput) {
             log(VISE_LOG_INFO, use_sdl      ? "output: SDL3 virtual controller (joined with any real pad by the runner)"
                                : use_xinput ? "output: XInput slot 0 (a real pad on slot 0 is merged in)"
@@ -790,8 +818,11 @@ void input_thread() {
             { std::lock_guard lock(g->wheel_mutex); g->wheel.clear(); g->tilt.clear(); }
             g->raw_dx = 0; g->raw_dy = 0;
             if (pad_on) {
+                // SDL: the virtual controller stays connected, at rest (a disconnect can pause the
+                // game). XInput: slot 0 goes back to the real pad.
                 g->xinput.set_virtual_pad(nullptr, false);
-                g->sdl.set_virtual_pad(nullptr, false);
+                const vise_mnk::VirtualGamepad rest{};
+                if (via_sdl) g->sdl.set_virtual_pad(&rest, true);
                 pad_on = false;
             }
             continue;
