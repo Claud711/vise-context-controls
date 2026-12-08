@@ -118,7 +118,7 @@ inline std::optional<std::uint8_t> key(std::string_view raw) {
         {"BACKQUOTE", 0xC0}, {"GRAVE", 0xC0}, {"LBRACKET", 0xDB}, {"BACKSLASH", 0xDC}, {"RBRACKET", 0xDD}, {"QUOTE", 0xDE},
         {"MOUSE1", 1}, {"MOUSE2", 2}, {"MOUSE3", 4}, {"MOUSE4", 5}, {"MOUSE5", 6},
         {"WHEELUP", kWheelUp}, {"WHEELDOWN", kWheelDown}, {"WHEELLEFT", kWheelLeft}, {"WHEELRIGHT", kWheelRight},
-        {"BACKSPACE", 8}, {"TAB", 9}, {"ENTER", 13}, {"SHIFT", 16}, {"CTRL", 17}, {"ALT", 18}, {"ESC", 27},
+        {"BACKSPACE", 8}, {"TAB", 9}, {"ENTER", 13}, {"SHIFT", 16}, {"CTRL", 17}, {"ALT", 18}, {"LSHIFT", 0xA0}, {"RSHIFT", 0xA1}, {"LCTRL", 0xA2}, {"RCTRL", 0xA3}, {"LALT", 0xA4}, {"RALT", 0xA5}, {"ESC", 27},
         {"SPACE", 32}, {"LEFT", 37}, {"UP", 38}, {"RIGHT", 39}, {"DOWN", 40},
     };
     if (auto it = names.find(n); it != names.end()) return it->second;

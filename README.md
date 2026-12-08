@@ -9,7 +9,7 @@ change job depending on what you are doing.
 | base | always | WASD move, Space jump, F enter vehicle, R melee/reload, Q cover, Tab weapon wheel, T phone, M map |
 | `[Aiming]` | on foot, aim key (LT) held | mouse wheel = scope zoom |
 | `[Driving]` | driver's seat of a car, boat or bike | W gas, S brake/reverse, left mouse drive-by, Shift lean back (wheelie on bikes) |
-| `[Flying]` | pilot's seat of a plane or helicopter | W/S throttle, A/D roll, numpad 8/5 pitch, 4/6 yaw, G landing gear |
+| `[Flying]` | pilot's seat of a plane or helicopter | W/S throttle, A/D roll, left Shift/Ctrl pitch, Q/E yaw, G landing gear |
 | `[Unarmed]` | on foot, no weapon in hand | left mouse = punch |
 
 Keys a layer doesn't mention keep their normal job. A key held while the context changes does
@@ -112,7 +112,8 @@ RT = W
   MoveUp MoveDown MoveLeft MoveRight LookUp LookDown LookLeft LookRight`, plus `Sprint`.
 - **Keys:**
   - letters and digits
-  - `Space Enter Shift Ctrl Alt Tab Esc Backspace Up Down Left Right`
+  - `Space Enter Shift Ctrl Alt Tab Esc Backspace Up Down Left Right`, and one side only:
+    `LShift RShift LCtrl RCtrl LAlt RAlt`
   - `F1`–`F24`, `Num0`–`Num9`, `PgUp PgDn Home End Insert Delete` and punctuation names
   - `Mouse1` (left), `Mouse2` (right), `Mouse3` (wheel click), `Mouse4`/`Mouse5` (side buttons)
   - `WheelUp WheelDown WheelLeft WheelRight`

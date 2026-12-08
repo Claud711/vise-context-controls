@@ -53,6 +53,7 @@ int main(int argc, char** argv) {
     CHECK(key("0x68") == 0x68);
     CHECK(key("Num8") == 0x68);
     CHECK(key("F10") == 0x79);
+    CHECK(key("LShift") == 0xA0 && key("lctrl") == 0xA2 && key("RAlt") == 0xA5);
     CHECK(key("WheelUp") == kWheelUp);
     CHECK(!key("Nope"));
 
