@@ -35,7 +35,7 @@
 namespace {
 
 constexpr std::string_view kName = "vise-ctx";
-constexpr std::string_view kVersion = "0.1.2";
+constexpr std::string_view kVersion = "0.1.3";
 constexpr std::string_view kAuthor = "Claud711";
 constexpr std::string_view kHome = "https://github.com/Claud711/vise-context-controls";
 // Origin marker: lets a copy of this plugin be recognised (search a binary for it).
@@ -138,6 +138,10 @@ struct Runtime {
     // Input state from the hooks.
     std::atomic<bool> active{false};
     std::atomic<HWND> game_wnd{nullptr}; // the game's foreground window while active
+    // Stick look hides the pointer: the game window's WM_SETCURSOR is answered with no cursor.
+    std::atomic<bool> hide_cursor{false};
+    HWND cursor_wnd = nullptr;
+    WNDPROC cursor_orig = nullptr;
     std::array<std::atomic<bool>, 256> down{};
     std::array<std::atomic<bool>, 256> swallowed_down{};
     std::mutex wheel_mutex;
@@ -295,6 +299,35 @@ bool over_game(POINT pt) {
     return pt.x >= tl.x && pt.x < br.x && pt.y >= tl.y && pt.y < br.y;
 }
 
+LRESULT CALLBACK cursor_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
+    if (msg == WM_SETCURSOR && LOWORD(lparam) == HTCLIENT && g->hide_cursor) {
+        SetCursor(nullptr);
+        return TRUE;
+    }
+    return CallWindowProcW(g->cursor_orig, hwnd, msg, wparam, lparam);
+}
+
+// Puts cursor_proc in front of the game window's own (once per window); undone on shutdown.
+void cursor_unhook() {
+    if (g->cursor_wnd && IsWindow(g->cursor_wnd) &&
+        GetWindowLongPtrW(g->cursor_wnd, GWLP_WNDPROC) == reinterpret_cast<LONG_PTR>(cursor_proc))
+        SetWindowLongPtrW(g->cursor_wnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(g->cursor_orig));
+    g->cursor_wnd = nullptr;
+}
+void cursor_hook(HWND w) {
+    if (w == g->cursor_wnd) return;
+    cursor_unhook();
+    g->cursor_orig = reinterpret_cast<WNDPROC>(GetWindowLongPtrW(w, GWLP_WNDPROC));
+    if (!g->cursor_orig) return;
+    g->cursor_wnd = w;
+    SetWindowLongPtrW(w, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(cursor_proc));
+}
+// A cursor move makes Windows ask the window under it for its cursor again (WM_SETCURSOR).
+void cursor_refresh() {
+    POINT p{};
+    if (GetCursorPos(&p)) SetCursorPos(p.x, p.y);
+}
+
 bool game_focused() {
     const HWND fg = GetForegroundWindow();
     DWORD pid = 0;
@@ -333,6 +366,16 @@ LRESULT CALLBACK keyboard_hook(int code, WPARAM wparam, LPARAM lparam) {
     if (code == HC_ACTION && g) {
         const auto* k = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lparam);
         const bool is_down = wparam == WM_KEYDOWN || wparam == WM_SYSKEYDOWN;
+        // Windows' own shortcuts always pass: the Windows keys, and any key pressed with Alt
+        // or a Windows key held (Alt+Tab, Alt+F4, Win+D...) or Ctrl+Esc. Their releases pass
+        // too, since note() only takes a release whose press it took.
+        const bool win_key = k->vkCode == VK_LWIN || k->vkCode == VK_RWIN;
+        const bool shortcut = win_key || (k->flags & LLKHF_ALTDOWN) || g->down[VK_LWIN] || g->down[VK_RWIN] ||
+                              (k->vkCode == VK_ESCAPE && g->down[VK_CONTROL]);
+        if (is_down && shortcut) {
+            if (win_key) g->down[k->vkCode] = true;
+            return CallNextHookEx(nullptr, code, wparam, lparam);
+        }
         if (k->vkCode < 256 && note(static_cast<std::uint8_t>(k->vkCode), generic_of(k->vkCode), is_down)) return 1;
     }
     return CallNextHookEx(nullptr, code, wparam, lparam);
@@ -488,10 +531,17 @@ void input_thread() {
                 ClientToScreen(w, &c);
                 RECT box{c.x, c.y, c.x + 1, c.y + 1};
                 ClipCursor(&box);
+                cursor_hook(w);
+                if (!clipped) {
+                    g->hide_cursor = true;
+                    SetCursorPos(c.x, c.y);
+                }
                 clipped = true;
             }
         } else if (clipped) {
             ClipCursor(nullptr);
+            g->hide_cursor = false;
+            cursor_refresh();
             clipped = false;
         }
         if (!on) {
@@ -549,6 +599,9 @@ void input_thread() {
 
     g->active = false;
     if (clipped) ClipCursor(nullptr);
+    g->hide_cursor = false;
+    cursor_unhook();
+    if (clipped) cursor_refresh();
     if (pad_on) {
         g->xinput.set_virtual_pad(nullptr, false);
         g->sdl.set_virtual_pad(nullptr, false);

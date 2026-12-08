@@ -19,7 +19,7 @@ car.
 Because it is a plugin, it **does not need a recompiled exe**: it works with any runner VISE
 supports (cnf larp, larpcity, Gimzzy, dilih and the others), as long as the game is 1.0.2.1.
 
-> **Status: 0.1.2, experimental.** It builds and its unit tests pass, but it has **not been
+> **Status: 0.1.3, experimental.** It builds and its unit tests pass, but it has **not been
 > tested in game yet**. Please report what works and what doesn't in the issues.
 
 ## How it works
