@@ -325,7 +325,9 @@ void VISE_CALL on_tick(void*, double) {
                         c.reset(); c.push_handle(veh);
                         const vise_status_t rc = h.invoke_native(GET_VEHICLE_CLASS, c);
                         const int cls = rc == VISE_OK ? static_cast<int>(c.return_u64() & 0xffffffffu) : -1;
-                        air = plane || heli;
+                        // GTA VI's IS_THIS_MODEL_A_HELI says no for helicopters (its 64-bit model IDs);
+                        // the vehicle class says it: 15 helicopters, 16 planes (as in GTA V).
+                        air = plane || heli || cls == 15 || cls == 16;
                         static std::uint64_t logged_model = 0;
                         if (model != logged_model) {
                             logged_model = model;
@@ -334,7 +336,7 @@ void VISE_CALL on_tick(void*, double) {
                                           "vehicle: model=0x%llX plane=%d (status %d) heli=%d (status %d) class=%d (status %d)",
                                           static_cast<unsigned long long>(model), plane, static_cast<int>(rp), heli,
                                           static_cast<int>(rh), cls, static_cast<int>(rc));
-                            log(VISE_LOG_INFO, buf);
+                            log(VISE_LOG_DEBUG, buf);
                         }
                     }
                     seat = air ? vctx::Seat::Pilot : vctx::Seat::Driver;
