@@ -703,12 +703,15 @@ std::uint8_t generic_of(DWORD vk) {
 // Records a key's state (always: contexts read it) and says whether to take it from the runner.
 bool note(std::uint8_t vk, std::uint8_t generic, bool is_down, bool may_take = true) {
     auto b = current_bindings();
-    g->down[vk] = is_down;
+    const bool was_down = g->down[vk].exchange(is_down);
     if (generic == VK_SHIFT) g->down[VK_SHIFT] = g->down[VK_LSHIFT] || g->down[VK_RSHIFT];
     if (generic == VK_CONTROL) g->down[VK_CONTROL] = g->down[VK_LCONTROL] || g->down[VK_RCONTROL];
     if (generic == VK_MENU) g->down[VK_MENU] = g->down[VK_LMENU] || g->down[VK_RMENU];
     const bool bound = b && (b->bound[vk] || (generic && b->bound[generic]));
     if (is_down) {
+        // A held key's repeats go where its first press went: a key the runner saw go down
+        // must also reach it on the way up, or it stays held there (W stuck as "stick up").
+        if (was_down) return g->swallowed_down[vk].load();
         bool take = bound && g->active && may_take;
         // Keys = layers: only a key the current context's layer re-binds is taken.
         if (take && b->layers_only) {
