@@ -40,7 +40,7 @@ Because this is a plugin, it **does not need a recompiled exe**. It works with a
 | `[Aiming]` | on foot, while holding the aim key (LT) | mouse wheel = scope zoom |
 | `[Driving]` | in the driver's seat of a car, boat or bike | W gas, S brake/reverse, left mouse drive-by, Shift lean back (wheelie on bikes) |
 | `[Flying]` | in the pilot's seat of a plane or helicopter | W/S throttle, A/D roll, left Shift/Ctrl pitch, Q/E yaw, G landing gear |
-| `[Unarmed]` | on foot, with no weapon in hand | not in default file (add `X = Mouse1` for left mouse punch) |
+| `[Unarmed]` | on foot, with no weapon in hand | not in default file (punches stay on R, from the base layer) |
 
 Keys that are not listed in a layer keep their normal function. While you hold the weapon wheel key (`LB` in the base layout, which is Tab by default), the context layers pause so that Q and E can still cycle through the wheel when you are in a plane. If you hold a keyboard key while getting in or out of a vehicle, it switches functions right away: walk to a car holding W, and W becomes the gas as soon as you sit down, then goes back to walking when you step out. If you hold a mouse button during a context change, it does nothing until you let go, preventing accidental shots.
 

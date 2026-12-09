@@ -126,7 +126,7 @@ int main(int argc, char** argv) {
         CHECK((run(e2, b, k2, 0).pad.buttons & kUp) == 0);
     }
 
-    // Unarmed: left mouse is X (punch), not the trigger.
+    // Unarmed: a key bound in [Unarmed] replaces its base function (here left mouse becomes X instead of the trigger).
     {
         Engine e; Keys k; k.down = {1};
         auto o = run(e, b, k, 0, Seat::None, true);
