@@ -41,7 +41,7 @@
 namespace {
 
 constexpr std::string_view kName = "vise-ctx";
-constexpr std::string_view kVersion = "0.4.2";
+constexpr std::string_view kVersion = "0.4.3";
 constexpr std::string_view kAuthor = "Claud711";
 constexpr std::string_view kHome = "https://github.com/Claud711/vise-context-controls";
 // Origin marker: lets a copy of this plugin be recognised (search a binary for it).
@@ -55,7 +55,9 @@ constexpr std::uint64_t GET_VEHICLE_PED_IS_USING = 0xE5D157829F6B52FEULL;      /
 constexpr std::uint64_t GET_PED_IN_VEHICLE_SEAT = 0x8F49AC9944BF22DDULL;       // h,i32->h
 constexpr std::uint64_t GET_ENTITY_MODEL = 0x6DEF2C9A2589560CULL;              // h->u64
 constexpr std::uint64_t IS_THIS_MODEL_A_PLANE = 0x535078529427C5E3ULL;         // u64->b
-constexpr std::uint64_t IS_THIS_MODEL_A_HELI = 0xB9874E62FB539C94ULL;          // u64->b
+// The real helicopter check ([mi+0x1DC] == 5). VISE 0.3.2 and older catalogue it as IS_THIS_MODEL_A_CAR;
+// the hash they call IS_THIS_MODEL_A_HELI (0xB9874E62FB539C94) is the jetski check (VISE #80 / #89).
+constexpr std::uint64_t IS_THIS_MODEL_A_HELI = 0x6241EB3F464A92E9ULL;          // u64->b
 constexpr std::uint64_t GET_VEHICLE_CLASS = 0xB9A1D69F41F0839EULL;             // h->i32
 constexpr std::uint64_t IS_PED_ARMED = 0xF5C1568E3496F097ULL;                  // h,i32->b
 
@@ -370,8 +372,7 @@ void VISE_CALL on_tick(void*, double) {
                         c.reset(); c.push_handle(veh);
                         const vise_status_t rc = h.invoke_native(GET_VEHICLE_CLASS, c);
                         const int cls = rc == VISE_OK ? static_cast<int>(c.return_u64() & 0xffffffffu) : -1;
-                        // GTA VI's IS_THIS_MODEL_A_HELI says no for helicopters (its 64-bit model IDs);
-                        // the vehicle class says it: 15 helicopters, 16 planes (as in GTA V).
+                        // The vehicle class backs the natives up: 15 helicopters, 16 planes (as in GTA V).
                         air = plane || heli || cls == 15 || cls == 16;
                         static std::uint64_t logged_model = 0;
                         if (model != logged_model) {
@@ -920,6 +921,10 @@ void input_thread() {
     int sdl_probe = 0, phys_scan = 0, reload_ticks = 0;
     bool physical = false, via_sdl = false, via_xinput = false, clipped = false, last_game_menu = false, last_vise_menu = false;
     bool xinput_rest = false; // slot 0 kept connected at rest (real pad passed through) while standing aside
+    // VISE's proxy merges a real pad on slot 0 with ours (VISE with letilav0/VISE#94). Without it, a
+    // real pad on slot 0 hides our pad on current VISE; older proxies let ours take the slot, and
+    // then merge_real_pad folds the real one in here.
+    bool proxy_merges = false;
     const char* last_why = "";
     int prev_seat = 0;
     vise_mnk::VirtualGamepad last_pad{};
@@ -974,11 +979,20 @@ void input_thread() {
         const bool use_xinput = !use_sdl && !sdl_grace && g->xinput.available();
         if (use_sdl != via_sdl || use_xinput != via_xinput) {
             log(VISE_LOG_INFO, use_sdl      ? "output: SDL3 virtual controller (joined with any real pad by the runner)"
-                               : use_xinput ? "output: XInput slot 0 (a real pad on slot 0 is merged in)"
+                               : use_xinput ? "output: XInput slot 0"
                                             : "output: none yet, keys go to the runner untouched");
             if (via_xinput && !use_xinput) {
                 g->xinput.set_virtual_pad(nullptr, false);
+                g->xinput.set_virtual_pad_merge(false);
+                proxy_merges = false;
                 xinput_rest = false;
+            }
+            if (use_xinput && !via_xinput) {
+                proxy_merges = g->xinput.set_virtual_pad_merge(true);
+                log(VISE_LOG_INFO, proxy_merges
+                                       ? "XInput: VISE merges a real pad on slot 0 with the keys"
+                                       : "XInput: this VISE can't merge pads; a real pad on slot 0 may take over from the keys "
+                                         "(VISE newer than 0.3.2 merges them)");
             }
             via_sdl = use_sdl;
             via_xinput = use_xinput;
@@ -1076,7 +1090,7 @@ void input_thread() {
             if (xinput_rest) {
                 // Slot 0 is ours now: pass a real pad on slot 0 through, so it still works here.
                 vise_mnk::VirtualGamepad rest{};
-                if (g->real_get_state) merge_real_pad(rest);
+                if (!proxy_merges && g->real_get_state) merge_real_pad(rest);
                 g->xinput.set_virtual_pad(&rest, true);
             }
             continue;
@@ -1161,7 +1175,7 @@ void input_thread() {
             last_pad = pad;
         }
         if (use_xinput) {
-            if (g->real_get_state) merge_real_pad(pad);
+            if (!proxy_merges && g->real_get_state) merge_real_pad(pad);
             g->xinput.set_virtual_pad(&pad, true);
         }
         if (use_sdl) g->sdl.set_virtual_pad(&pad, true);
@@ -1177,6 +1191,7 @@ void input_thread() {
         g->xinput.set_virtual_pad(nullptr, false);
         g->sdl.set_virtual_pad(nullptr, false);
     }
+    if (proxy_merges) g->xinput.set_virtual_pad_merge(false);
     if (raw_registered) {
         RAWINPUTDEVICE rid{0x01, 0x02, RIDEV_REMOVE, nullptr};
         RegisterRawInputDevices(&rid, 1, sizeof(rid));

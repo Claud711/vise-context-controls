@@ -17,7 +17,7 @@ A [VISE](https://github.com/letilav0/VISE) plugin that gives GTA VI (Xbox build 
 Because this is a plugin, it **does not need a recompiled exe**. It works with any runner that VISE supports (cnf larp, larpcity, Gimzzy, dilih and others), as long as the game build is 1.0.2.1.
 
 > [!WARNING]
-> **Status: 0.4.2, experimental.** Tested in-game on stock cnf larp (67a25de) with VISE 0.3.1. Working features include using keyboard, mouse and a real controller together, context switching (on foot, aiming, driving, flying planes and helicopters), handing held keys over when getting in or out of a vehicle, `Keys = layers` on top of the runner's own mouse and keyboard, mouse wheel zoom while aiming, `AdsSensitivity` on the runner's 1:1 aim, `VehicleCamera = auto`, stepping aside for the weapon wheel, doing bike wheelies (Shift), standing aside on the game's map, and the fix for unreliable waypoint clicks on the map. Please report what works and what doesn't in the issues.
+> **Status: 0.4.3, experimental.** Tested in-game on stock cnf larp (67a25de) with VISE 0.3.1. Working features include using keyboard, mouse and a real controller together, context switching (on foot, aiming, driving, flying planes and helicopters), handing held keys over when getting in or out of a vehicle, `Keys = layers` on top of the runner's own mouse and keyboard, mouse wheel zoom while aiming, `AdsSensitivity` on the runner's 1:1 aim, `VehicleCamera = auto`, stepping aside for the weapon wheel, doing bike wheelies (Shift), standing aside on the game's map, and the fix for unreliable waypoint clicks on the map. Please report what works and what doesn't in the issues.
 
 ## Contents
 
@@ -102,7 +102,7 @@ flowchart LR
 - **Input:** While the game window is active, the plugin intercepts the keys and mouse buttons bound in your configuration file using low-level Windows input capture, hiding them from the runner's own keyboard controls. Unbound keys (F10, F4, Alt+Tab, etc.) pass through normally.
 - **Output:** It sends your inputs to the game through VISE's virtual controller (using the SDL3 and XInput bridges from VISE's `vise-mnk`).
 - **Mouse movement stays with the runner** (`MouseLook = game`), so your runner's built-in mouse aim (such as cnf's 1:1 aim) keeps working. If your runner does not have mouse aim, setting `MouseLook = stick` makes the mouse act as the right controller stick instead.
-- **Keyboard and controller together:** You can still use a real controller alongside the keyboard. On SDL runners (cnf larp and its forks), the virtual controller works side-by-side with the real one, and the runner combines them. On XInput-only runners, the real controller in slot 0 is merged into the virtual controller, and the virtual controller stays connected while the plugin stands aside (menus, map, Alt+Tab), so the game doesn't pause with "controller disconnected".
+- **Keyboard and controller together:** You can use a real controller alongside the keyboard. On SDL runners (cnf larp and its forks), the virtual controller works side-by-side with the real one, and the runner combines them. On XInput-only runners, VISE versions newer than 0.3.2 combine a real controller on slot 0 with the keys; on VISE 0.3.2, a plugged-in controller overrides the keys. The virtual controller stays connected when the plugin is inactive (menus, map, Alt+Tab), preventing "controller disconnected" pauses.
 - **Hand-over:** The plugin stands aside automatically while the game's map or pause menu is open, when you open the VISE menu, or when you switch away from the game window.
 
 ---
@@ -178,7 +178,7 @@ You can also place `Sensitivity` inside a specific `[layer]`. `YieldToPad` (from
 
 ## Build
 
-To compile the plugin from source, you need Visual Studio 2022 or 2026 (with the C++ workload) and CMake ≥ 3.24.
+To compile the plugin from source, you need Visual Studio 2022 or 2026 (with the C++ workload) and CMake ≥ 3.24. Clone a VISE version newer than 0.3.2; the plugin uses the XInput bridge's merge mode from letilav0/VISE#94.
 
 ```
 git clone https://github.com/letilav0/VISE third_party/VISE
