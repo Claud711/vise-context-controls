@@ -22,6 +22,7 @@
 
 #include <Windows.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -29,6 +30,8 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <cwctype>
 #include <memory>
 #include <mutex>
 #include <sstream>
@@ -38,7 +41,7 @@
 namespace {
 
 constexpr std::string_view kName = "vise-ctx";
-constexpr std::string_view kVersion = "0.4.0";
+constexpr std::string_view kVersion = "0.4.2";
 constexpr std::string_view kAuthor = "Claud711";
 constexpr std::string_view kHome = "https://github.com/Claud711/vise-context-controls";
 // Origin marker: lets a copy of this plugin be recognised (search a binary for it).
@@ -233,15 +236,47 @@ std::filesystem::path module_dir() {
     return std::filesystem::path(buf).parent_path();
 }
 
+// Whether the runner's exe holds `text` in one of its data sections (read once, at load).
+bool exe_has_string(std::string_view text) {
+    const auto base = reinterpret_cast<const std::uint8_t*>(GetModuleHandleW(nullptr));
+    if (!base) return false;
+    const auto dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE) return false;
+    const auto nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
+    if (nt->Signature != IMAGE_NT_SIGNATURE) return false;
+    const IMAGE_SECTION_HEADER* sec = IMAGE_FIRST_SECTION(nt);
+    const std::boyer_moore_horspool_searcher searcher(text.begin(), text.end());
+    for (WORD i = 0; i < nt->FileHeader.NumberOfSections; ++i, ++sec) {
+        const DWORD c = sec->Characteristics;
+        if (!(c & IMAGE_SCN_MEM_READ) || (c & IMAGE_SCN_MEM_EXECUTE) || (c & IMAGE_SCN_MEM_DISCARDABLE)) continue;
+        const DWORD size = std::min(sec->Misc.VirtualSize, sec->SizeOfRawData);
+        const char* first = reinterpret_cast<const char*>(base + sec->VirtualAddress);
+        if (std::search(first, first + size, searcher) != first + size) return true;
+    }
+    return false;
+}
+
 // A larp-based runner (cnf, Gimzzy, larpcity, dilih...) started with no mouse & keyboard of
-// its own: no LARP_MNK_BINDINGS (bindings.ini), nor dilih's LARP_CONTROLS / LARP_CONTROLS_INI.
+// its own. cnf (and Gimzzy V4) have one only with a bindings.ini (LARP_MNK_BINDINGS). larpcity,
+// dilih and older Gimzzy carry the full mouse & keyboard module (from gamingwithhomie/larp), on
+// by default (keys in controls.ini, which may not exist yet) unless LARP_CONTROLS says pad;
+// only that module reads DARNER_CONTROLS, so its name in the exe tells them apart.
 bool larp_runner_without_mnk() {
     const auto has = [](const wchar_t* name) { return GetEnvironmentVariableW(name, nullptr, 0) > 0; };
     wchar_t exe[MAX_PATH] = {};
     GetModuleFileNameW(nullptr, exe, MAX_PATH);
     const std::wstring name = std::filesystem::path(exe).filename().wstring();
     const bool larp = _wcsicmp(name.c_str(), L"larp.exe") == 0 || has(L"LARP_DATA_DIR") || has(L"LARP_CACHE_DIR");
-    return larp && !has(L"LARP_MNK_BINDINGS") && !has(L"LARP_CONTROLS") && !has(L"LARP_CONTROLS_INI");
+    if (!larp || has(L"LARP_MNK_BINDINGS") || has(L"LARP_CONTROLS_INI")) return false;
+    wchar_t mode[32] = {};
+    if (GetEnvironmentVariableW(L"LARP_CONTROLS", mode, 32) > 0) {
+        std::wstring m(mode);
+        while (!m.empty() && iswspace(m.back())) m.pop_back();
+        while (!m.empty() && iswspace(m.front())) m.erase(m.begin());
+        return _wcsicmp(m.c_str(), L"pad") == 0 || _wcsicmp(m.c_str(), L"controller") == 0 ||
+               _wcsicmp(m.c_str(), L"gamepad") == 0;
+    }
+    return !exe_has_string("DARNER_CONTROLS");
 }
 
 std::shared_ptr<const vctx::Bindings> current_bindings() {
@@ -275,9 +310,9 @@ void load_bindings(bool first) {
     if (r.bindings->layers_only && larp_runner_without_mnk()) {
         r.bindings->layers_only = false;
         r.bindings->mouse_look = vctx::MouseLook::Stick;
-        log(VISE_LOG_WARN, "the runner has no bindings.ini (no mouse & keyboard of its own), so Keys = layers can't "
-                           "work: playing every key here, mouse = right stick. Put a bindings.ini beside the "
-                           "runner's options.ini for its 1:1 aim.");
+        log(VISE_LOG_WARN, "the runner has no mouse & keyboard of its own (no bindings.ini), so "
+                           "Keys = layers can't work: playing every key here, mouse = right stick. Put a "
+                           "bindings.ini beside the runner's options.ini for its 1:1 aim.");
     }
     auto b = std::make_shared<const vctx::Bindings>(std::move(*r.bindings));
     g->want_seat = !b->layers[1].empty() || !b->layers[2].empty() || b->vehicle_camera != vctx::VehicleCamera::On;
@@ -884,6 +919,7 @@ void input_thread() {
     bool pad_on = false;
     int sdl_probe = 0, phys_scan = 0, reload_ticks = 0;
     bool physical = false, via_sdl = false, via_xinput = false, clipped = false, last_game_menu = false, last_vise_menu = false;
+    bool xinput_rest = false; // slot 0 kept connected at rest (real pad passed through) while standing aside
     const char* last_why = "";
     int prev_seat = 0;
     vise_mnk::VirtualGamepad last_pad{};
@@ -940,7 +976,10 @@ void input_thread() {
             log(VISE_LOG_INFO, use_sdl      ? "output: SDL3 virtual controller (joined with any real pad by the runner)"
                                : use_xinput ? "output: XInput slot 0 (a real pad on slot 0 is merged in)"
                                             : "output: none yet, keys go to the runner untouched");
-            if (via_xinput && !use_xinput) g->xinput.set_virtual_pad(nullptr, false);
+            if (via_xinput && !use_xinput) {
+                g->xinput.set_virtual_pad(nullptr, false);
+                xinput_rest = false;
+            }
             via_sdl = use_sdl;
             via_xinput = use_xinput;
         }
@@ -1027,12 +1066,18 @@ void input_thread() {
             { std::lock_guard lock(g->wheel_mutex); g->wheel.clear(); g->tilt.clear(); }
             g->raw_dx = 0; g->raw_dy = 0;
             if (pad_on) {
-                // SDL: the virtual controller stays connected, at rest (a disconnect can pause the
-                // game). XInput: slot 0 goes back to the real pad.
-                g->xinput.set_virtual_pad(nullptr, false);
+                // The virtual controller stays connected, at rest: unplugging it pauses the game
+                // with "controller disconnected". SDL: once. XInput: below, every tick.
                 const vise_mnk::VirtualGamepad rest{};
                 if (via_sdl) g->sdl.set_virtual_pad(&rest, true);
+                xinput_rest = via_xinput;
                 pad_on = false;
+            }
+            if (xinput_rest) {
+                // Slot 0 is ours now: pass a real pad on slot 0 through, so it still works here.
+                vise_mnk::VirtualGamepad rest{};
+                if (g->real_get_state) merge_real_pad(rest);
+                g->xinput.set_virtual_pad(&rest, true);
             }
             continue;
         }
@@ -1128,7 +1173,7 @@ void input_thread() {
     g->hide_cursor = false;
     cursor_unhook();
     if (clipped) cursor_refresh();
-    if (pad_on) {
+    if (pad_on || xinput_rest) {
         g->xinput.set_virtual_pad(nullptr, false);
         g->sdl.set_virtual_pad(nullptr, false);
     }
